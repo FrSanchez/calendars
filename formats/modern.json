@@ -1,0 +1,23 @@
+{
+  "id": "modern",
+  "name": "Modern",
+  "description": "Clean sans-serif, week starts on Monday, day numbers at the top right, narrower weekend columns.",
+  "language": "en",
+  "weekStart": 1,
+  "font": {
+    "family": "'DM Sans', Helvetica, Arial, sans-serif",
+    "files": [{ "file": "DMSans-Variable.ttf", "weight": "100 1000" }]
+  },
+  "fontSizesPt": { "cover": 48, "title": 34, "year": 34, "weekday": 11, "dayNumber": 16, "holiday": 7.5 },
+  "grid": {
+    "titleHeightIn": 0.9,
+    "weekdayRowHeightIn": 0.34,
+    "rowHeightIn": "fill",
+    "columnWidths": [1, 1, 1, 1, 1, 0.8, 0.8],
+    "rows": "auto",
+    "lineWidthPt": 0.5
+  },
+  "dayNumberPosition": "top-right",
+  "colors": { "ink": "#14181f", "line": "#b3b9c2", "muted": "#626b78", "weekend": "#f1f3f5", "holiday": "#a3282c", "obligation": "#2c5282" },
+  "defaultHolidays": ["us-federal"]
+}

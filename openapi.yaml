@@ -1,0 +1,73 @@
+openapi: 3.0.3
+info:
+  title: Calendar Builder API
+  version: 0.1.0
+  description: |
+    Build printable 11 x 8.5 in photo calendars. Create a calendar, set its format and year, upload up to
+    12 pictures (one per month) and call generate to receive the PDF. Errors are JSON:
+    `{"error": {"code": "bad_request", "message": "..."}}`.
+servers: [{ url: http://localhost:3000/api }]
+paths:
+  /health: { get: { summary: Liveness check, responses: { '200': { description: '{"status":"ok"}' } } } }
+  /defaults:
+    get:
+      summary: Default year (current year, next year in December), year limits, upload limit
+      responses: { '200': { description: OK } }
+  /formats:
+    get: { summary: List pre-configured calendar formats, responses: { '200': { description: Array of Format } } }
+  /formats/{id}:
+    get:
+      summary: One format
+      parameters: [{ $ref: '#/components/parameters/formatId' }]
+      responses: { '200': { description: Format }, '404': { description: Unknown format } }
+  /holiday-sets:
+    get: { summary: Holiday sets that can be switched on, responses: { '200': { description: 'Array of {id, name}' } } }
+  /calendars:
+    get: { summary: List saved calendars, newest first, responses: { '200': { description: Array of CalendarSummary } } }
+    post:
+      summary: Create a calendar (all fields optional)
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+      responses: { '201': { description: Calendar }, '400': { description: Validation error } }
+  /calendars/{id}:
+    parameters: [{ $ref: '#/components/parameters/calendarId' }]
+    get: { summary: Get a calendar, responses: { '200': { description: Calendar }, '404': { description: Not found } } }
+    patch:
+      summary: Change name, year, format, holidays or margin at any time
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+      responses: { '200': { description: Calendar }, '400': { description: Validation error } }
+    delete: { summary: Delete the calendar and its pictures, responses: { '204': { description: Deleted } } }
+  /calendars/{id}/images/{month}:
+    parameters: [{ $ref: '#/components/parameters/calendarId' }, { $ref: '#/components/parameters/month' }]
+    put:
+      summary: Upload or replace the picture of a month (JPEG or PNG, up to 25 MB, downscaled to 300 DPI at page size)
+      requestBody:
+        content:
+          multipart/form-data:
+            schema: { type: object, required: [image], properties: { image: { type: string, format: binary } } }
+      responses: { '200': { description: Calendar }, '400': { description: Not a JPEG/PNG }, '413': { description: Larger than 25 MB } }
+    get:
+      summary: The stored picture. Add ?w=<50..3300> for a JPEG thumbnail of that width.
+      responses: { '200': { description: Image }, '404': { description: No picture for that month } }
+    delete: { summary: Remove the picture, responses: { '200': { description: Calendar } } }
+  /calendars/{id}/preview.html:
+    get: { summary: The intermediate HTML used for the PDF, for previewing in a browser, parameters: [{ $ref: '#/components/parameters/calendarId' }], responses: { '200': { description: HTML } } }
+  /calendars/{id}/generate:
+    post:
+      summary: Produce the PDF (26 pages - cover, 12 x picture + month, blank)
+      parameters: [{ $ref: '#/components/parameters/calendarId' }]
+      responses: { '200': { description: PDF, content: { application/pdf: { schema: { type: string, format: binary } } } } }
+components:
+  parameters:
+    formatId: { name: id, in: path, required: true, schema: { type: string, example: classic } }
+    calendarId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    month: { name: month, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 12 } }
+  schemas:
+    Settings:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 100 }
+        year: { type: integer, minimum: 1900, maximum: 2200 }
+        formatId: { type: string, example: classic }
+        holidays: { type: array, items: { type: string, enum: [us-federal, catholic-obligation] } }
+        margin: { type: string, enum: [standard, none], description: 'standard = 0.25 in' }

@@ -1,0 +1,28 @@
+{
+  "id": "classic",
+  "name": "Classic",
+  "description": "Serif type, week starts on Sunday, day numbers at the top left.",
+  "language": "en",
+  "weekStart": 0,
+  "font": {
+    "family": "'Crimson Text', Georgia, 'Times New Roman', serif",
+    "files": [
+      { "file": "CrimsonText-Regular.ttf", "weight": "400" },
+      { "file": "CrimsonText-Italic.ttf", "weight": "400", "style": "italic" },
+      { "file": "CrimsonText-SemiBold.ttf", "weight": "600" },
+      { "file": "CrimsonText-Bold.ttf", "weight": "700" }
+    ]
+  },
+  "fontSizesPt": { "cover": 54, "title": 40, "year": 40, "weekday": 13, "dayNumber": 20, "holiday": 8 },
+  "grid": {
+    "titleHeightIn": 0.95,
+    "weekdayRowHeightIn": 0.38,
+    "rowHeightIn": "fill",
+    "columnWidths": [1, 1, 1, 1, 1, 1, 1],
+    "rows": "auto",
+    "lineWidthPt": 0.75
+  },
+  "dayNumberPosition": "top-left",
+  "colors": { "ink": "#1d2430", "line": "#8a919c", "muted": "#5a6472", "weekend": "#f3f4f6", "holiday": "#7a1f1f", "obligation": "#27456b" },
+  "defaultHolidays": ["us-federal"]
+}
