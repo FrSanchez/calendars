@@ -3,6 +3,7 @@ import path from 'node:path';
 import { FONTS_DIR, PAGE_HEIGHT_IN, PAGE_WIDTH_IN, STANDARD_MARGIN_IN } from './config.js';
 import { monthGrid, isoDate } from './calendarMath.js';
 import { holidaysFor } from './holidays.js';
+import { placePicture } from './layout.js';
 import { getLocale } from './locale.js';
 import type { Calendar, CalendarFormat, Holiday } from './types.js';
 
@@ -63,8 +64,8 @@ body{font-family:${f.font.family};color:${c.ink};-webkit-print-color-adjust:exac
 .cover .rule{width:1.6in;border-top:${lw} solid ${c.ink}}
 .cover .year{font-size:${sz.cover * 1.5}pt;line-height:1;letter-spacing:.04em}
 .cover .sub{font-size:${sz.weekday * 1.3}pt;font-style:italic;color:${c.muted}}
-.picture{display:flex;align-items:center;justify-content:center}
-.picture img{width:100%;height:100%;object-fit:contain;display:block}
+.frame{position:relative;overflow:hidden;width:${IN(PAGE_WIDTH_IN - 2 * marginIn)};height:${IN(PAGE_HEIGHT_IN - 2 * marginIn)}}
+.frame img{position:absolute;display:block;max-width:none;max-height:none}
 .month{display:grid;grid-template-columns:1fr;grid-template-rows:${IN(f.grid.titleHeightIn)} ${IN(f.grid.weekdayRowHeightIn)} minmax(0,1fr)}
 .title{display:flex;align-items:center;justify-content:space-between;padding:0 .08in;font-size:${sz.title}pt;font-weight:600;line-height:1}
 .title .year{font-size:${sz.year}pt;font-weight:400;color:${c.muted}}
@@ -126,7 +127,12 @@ export function renderCalendarHtml(cal: Calendar, format: CalendarFormat, opts: 
   for (let m = 1; m <= 12; m++) {
     const img = cal.images[String(m)];
     const label = esc(`${cap(locale.months[m - 1]!)} ${cal.year}`);
-    pages.push(`<section class="page picture">${img ? `<img src="${esc(opts.imageHref(m, img.file))}" alt="${label}">` : ''}</section>`);
+    let picture = '';
+    if (img) {
+      const p = placePicture({ ...img, fit: img.fit ?? 'contain', panX: img.panX ?? 0.5, panY: img.panY ?? 0.5 }, PAGE_WIDTH_IN - 2 * marginIn, PAGE_HEIGHT_IN - 2 * marginIn);
+      picture = `<div class="frame"><img src="${esc(opts.imageHref(m, img.file))}" alt="${label}" style="left:${IN(p.x)};top:${IN(p.y)};width:${IN(p.w)};height:${IN(p.h)}"></div>`;
+    }
+    pages.push(`<section class="page picture">${picture}</section>`);
     pages.push(monthPage(cal, format, m));
   }
   pages.push('<section class="page blank"></section>');

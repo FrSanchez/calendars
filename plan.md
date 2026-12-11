@@ -51,7 +51,16 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] README.md (including the conversation record)
 - [x] plan.md
 
+### Follow-up 1: picture fit and pan
+- [x] Placement math (`src/layout.ts`): contain / match width / match height, pan on the cropped axis, unit tests
+- [x] Explicit placement in the rendered HTML (no CSS percentage-height or object-fit dependence)
+- [x] `PATCH /api/calendars/:id/images/:month` (fit, panX, panY) with validation; new upload resets placement
+- [x] UI: Adjust dialog (fit choice, drag and arrow-key panning, faded cropped part, Center), tiles show the real crop
+- [x] Verified in a browser: dialog result equals the generated PDF page
+- [ ] Owner to confirm the original tall-picture problem is gone with their own photos (could not reproduce it here)
+
 ## Ideas for future development
+- Zoom beyond the page-fit sizes (free scale) and per-picture rotation
 - More picture layouts (2, 3 or 4 pictures per page, collage, picture plus caption), selectable per month
 - Crop and reposition tool, rotation, per-picture fit mode (contain or fill)
 - More formats and fonts; format editor in the UI; per-calendar overrides of format values

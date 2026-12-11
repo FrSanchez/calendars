@@ -6,7 +6,8 @@ import { defaultYear } from './calendarMath.js';
 import { defaultFormatId, getFormat } from './formats.js';
 import { notFound } from './errors.js';
 import { processImage } from './images.js';
-import type { Calendar, CalendarSummary, MarginMode } from './types.js';
+import { clamp01 } from './layout.js';
+import type { Calendar, CalendarSummary, ImageFit, MarginMode } from './types.js';
 
 const CALENDARS_DIR = () => path.join(DATA_DIR, 'calendars');
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,7 +31,16 @@ const emptyImages = (): Calendar['images'] => Object.fromEntries(Array.from({ le
 export async function getCalendar(id: string): Promise<Calendar> {
   assertId(id);
   try {
-    return JSON.parse(await fs.readFile(path.join(calendarDir(id), 'calendar.json'), 'utf8')) as Calendar;
+    const cal = JSON.parse(await fs.readFile(path.join(calendarDir(id), 'calendar.json'), 'utf8')) as Calendar;
+    // Calendars saved before fit/pan existed get the defaults.
+    for (const img of Object.values(cal.images)) {
+      if (img) {
+        img.fit ??= 'contain';
+        img.panX = clamp01(img.panX ?? 0.5);
+        img.panY = clamp01(img.panY ?? 0.5);
+      }
+    }
+    return cal;
   } catch (e: any) {
     if (e.code === 'ENOENT') throw notFound('Calendar');
     throw e;
@@ -103,7 +113,21 @@ export async function setImage(id: string, month: number, upload: Buffer, origin
   const file = `${month}.${img.ext}`;
   await removeImageFile(cal, month);
   await fs.writeFile(path.join(imagesDir(id), file), img.data);
-  cal.images[String(month)] = { file, width: img.width, height: img.height, originalName: originalName.slice(0, 200), uploadedAt: new Date().toISOString() };
+  cal.images[String(month)] = { file, width: img.width, height: img.height, originalName: originalName.slice(0, 200), uploadedAt: new Date().toISOString(), fit: 'contain', panX: 0.5, panY: 0.5 };
+  return save(cal);
+}
+
+export interface ImagePlacementPatch {
+  fit?: ImageFit;
+  panX?: number;
+  panY?: number;
+}
+
+export async function updateImage(id: string, month: number, patch: ImagePlacementPatch): Promise<Calendar> {
+  const cal = await getCalendar(id);
+  const img = cal.images[String(month)];
+  if (!img) throw notFound('Image');
+  cal.images[String(month)] = { ...img, ...patch };
   return save(cal);
 }
 

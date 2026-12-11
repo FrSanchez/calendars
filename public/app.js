@@ -134,7 +134,10 @@ function renderEditor() {
     } }), s.name));
 
   const marginRadio = (value, label) => h('label', { class: 'choice' },
-    h('input', { type: 'radio', name: 'margin', value, checked: cal.margin === value, onchange: () => { cal.margin = value; queueSave({ margin: value }); } }), label);
+    h('input', { type: 'radio', name: 'margin', value, checked: cal.margin === value, onchange: () => {
+      cal.margin = value; queueSave({ margin: value });
+      for (let m = 1; m <= 12; m++) replaceTile(m); // pictures are placed inside the margins
+    } }), label);
 
   const nameInput = h('input', { class: 'name-input', value: cal.name, maxLength: 100, 'aria-label': 'Calendar name', onchange: (e) => {
     const v = e.target.value.trim();
@@ -162,12 +165,135 @@ function renderEditor() {
   );
 }
 
+/* ---------- picture placement (same math as src/layout.ts) ---------- */
+const clamp01 = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5);
+
+function placePicture(img, boxW, boxH) {
+  const scale = img.fit === 'width' ? boxW / img.width : img.fit === 'height' ? boxH / img.height : Math.min(boxW / img.width, boxH / img.height);
+  const w = img.width * scale, hgt = img.height * scale;
+  return {
+    w, h: hgt,
+    x: w <= boxW ? (boxW - w) / 2 : (boxW - w) * clamp01(img.panX),
+    y: hgt <= boxH ? (boxH - hgt) / 2 : (boxH - hgt) * clamp01(img.panY),
+  };
+}
+
+const marginIn = () => (cal.margin === 'none' ? 0 : meta.defaults.standardMarginIn);
+
+/**
+ * A page-shaped sheet showing a picture the way it will print (inside the margins, cropped if it overflows).
+ * With ghost, the cropped-away part is also shown faded. update(img) repositions without reloading the image.
+ */
+function pictureSheet(month, img, { width, ghost = false }) {
+  const { pageWidthIn: PW, pageHeightIn: PH } = meta.defaults;
+  const src = `/api/calendars/${cal.id}/images/${month}?w=${width}&v=${encodeURIComponent(img.uploadedAt)}`;
+  const alt = `${MONTHS[month - 1]} photo (${img.originalName})`;
+  const main = h('img', { src, alt, draggable: false });
+  const ghostImg = ghost ? h('img', { src, alt: '', draggable: false, class: 'ghost' }) : null;
+  const frame = h('div', { class: 'frame' }, main);
+  const badge = h('span', { class: 'badge', hidden: true }, 'Cropped');
+  const sheet = h('div', { class: 'sheet' }, ghostImg, frame, ghost ? null : badge);
+  const pct = (v, total) => `${+(v / total * 100).toFixed(4)}%`;
+
+  function update(current) {
+    const m = marginIn(), bw = PW - 2 * m, bh = PH - 2 * m;
+    const p = placePicture(current, bw, bh);
+    Object.assign(frame.style, { left: pct(m, PW), top: pct(m, PH), width: pct(bw, PW), height: pct(bh, PH) });
+    Object.assign(main.style, { left: pct(p.x, bw), top: pct(p.y, bh), width: pct(p.w, bw), height: pct(p.h, bh) });
+    if (ghostImg) Object.assign(ghostImg.style, { left: pct(m + p.x, PW), top: pct(m + p.y, PH), width: pct(p.w, PW), height: pct(p.h, PH) });
+    const canX = p.w > bw + 1e-6, canY = p.h > bh + 1e-6;
+    badge.hidden = !(canX || canY);
+    return { placement: p, box: { w: bw, h: bh }, canX, canY };
+  }
+  update(img);
+  return { sheet, update };
+}
+
+const FIT_CHOICES = [
+  ['contain', 'Whole picture', 'Nothing is cut off. Borders appear where the picture does not fill the page.'],
+  ['width', 'Match page width', 'As wide as the page. If the picture is taller, move it up or down.'],
+  ['height', 'Match page height', 'As tall as the page. If the picture is wider, move it left or right.'],
+];
+
+function openAdjust(month) {
+  const orig = cal.images[String(month)];
+  if (!orig) return;
+  const draft = { ...orig };
+  const d = $('#adjust');
+  const { sheet, update } = pictureSheet(month, draft, { width: 1600, ghost: true });
+  const stage = h('div', { class: 'stage', tabIndex: 0, role: 'group', 'aria-label': 'Picture preview. Drag it, or use the arrow keys, to choose which part shows.' }, sheet);
+  const hint = h('p', { class: 'hint' });
+  let info;
+
+  function redraw() {
+    info = update(draft);
+    stage.classList.toggle('pan', info.canX || info.canY);
+    hint.textContent = info.canX || info.canY
+      ? `Drag the picture ${info.canX && info.canY ? 'in any direction' : info.canX ? 'left or right' : 'up or down'} to choose the part you want. The faded part will not print.`
+      : 'The whole picture is shown, so there is nothing to move.';
+  }
+
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (!(info.canX || info.canY)) return;
+    stage.setPointerCapture(e.pointerId);
+    drag = { sx: e.clientX, sy: e.clientY, p: { ...info.placement }, inPerPx: meta.defaults.pageWidthIn / stage.getBoundingClientRect().width };
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const { p } = drag, b = info.box;
+    if (info.canX) draft.panX = clamp01((p.x + (e.clientX - drag.sx) * drag.inPerPx) / (b.w - p.w));
+    if (info.canY) draft.panY = clamp01((p.y + (e.clientY - drag.sy) * drag.inPerPx) / (b.h - p.h));
+    redraw();
+  });
+  for (const ev of ['pointerup', 'pointercancel']) stage.addEventListener(ev, () => (drag = null));
+  stage.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: [-0.05, 0], ArrowRight: [0.05, 0], ArrowUp: [0, -0.05], ArrowDown: [0, 0.05] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    // Arrow moves the view over the picture, so the picture moves the opposite way on screen.
+    if (info.canX) draft.panX = clamp01(draft.panX + step[0]);
+    if (info.canY) draft.panY = clamp01(draft.panY + step[1]);
+    redraw();
+  });
+
+  const fits = h('fieldset', { class: 'fits' }, h('legend', {}, 'Size'),
+    FIT_CHOICES.map(([value, label, help]) => h('label', { class: 'choice fit' },
+      h('input', { type: 'radio', name: 'fit', value, checked: draft.fit === value, onchange: () => { draft.fit = value; redraw(); } }),
+      h('span', {}, h('strong', {}, label), h('br'), h('span', { class: 'muted' }, help)))));
+
+  const save = h('button', { class: 'btn primary', onclick: async (e) => {
+    e.target.disabled = true;
+    try {
+      cal = await (await api('PATCH', `/calendars/${cal.id}/images/${month}`, { fit: draft.fit, panX: draft.panX, panY: draft.panY })).json();
+      replaceTile(month);
+      d.close();
+    } catch (err) { toast(err.message, true); e.target.disabled = false; }
+  } }, 'Save');
+
+  d.replaceChildren(
+    h('h2', {}, `${MONTHS[month - 1]} picture`),
+    stage, hint, fits,
+    h('div', { class: 'dialog-actions' },
+      h('button', { class: 'btn', onclick: () => { draft.panX = 0.5; draft.panY = 0.5; redraw(); } }, 'Center'),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', onclick: () => d.close() }, 'Cancel'), save));
+  redraw();
+  d.showModal();
+}
+
 function tile(month) {
   const img = cal.images[String(month)];
   const input = h('input', { type: 'file', accept: 'image/jpeg,image/png', hidden: true, onchange: () => { if (input.files[0]) upload(month, input.files[0]); } });
   const choose = () => input.click();
   const sheet = img
-    ? h('div', { class: 'sheet' }, h('img', { src: `/api/calendars/${cal.id}/images/${month}?w=700&v=${encodeURIComponent(img.uploadedAt)}`, alt: `${MONTHS[month - 1]} photo (${img.originalName})` }))
+    ? (() => {
+        const { sheet: s } = pictureSheet(month, img, { width: 700 });
+        Object.assign(s, { role: 'button', tabIndex: 0, title: 'Adjust how this picture fits the page', onclick: () => openAdjust(month), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAdjust(month); } } });
+        s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0');
+        s.classList.add('adjustable');
+        return s;
+      })()
     : h('div', { class: 'sheet empty-slot', role: 'button', tabIndex: 0, onclick: choose, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } } },
         h('span', { class: 'muted' }, 'Drop a JPEG or PNG here, or click to choose'));
   for (const ev of ['dragenter', 'dragover']) sheet.addEventListener(ev, (e) => { e.preventDefault(); sheet.classList.add('drag'); });
@@ -177,6 +303,7 @@ function tile(month) {
   return h('div', { class: 'tile', id: `tile-${month}` }, sheet,
     h('div', { class: 'tile-foot' }, h('span', { class: 'month' }, MONTHS[month - 1]),
       h('span', { class: 'row' },
+        img ? h('button', { class: 'link', onclick: () => openAdjust(month) }, 'Adjust') : null,
         img ? h('button', { class: 'link', onclick: choose }, 'Replace') : h('button', { class: 'link', onclick: choose }, 'Choose photo'),
         img ? h('button', { class: 'link danger', onclick: () => removeImage(month) }, 'Remove') : null)),
     input);

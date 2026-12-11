@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import express, { Router } from 'express';
 import multer from 'multer';
-import { MAX_UPLOAD_BYTES, MAX_YEAR, MIN_YEAR } from './config.js';
+import { MAX_UPLOAD_BYTES, MAX_YEAR, MIN_YEAR, PAGE_HEIGHT_IN, PAGE_WIDTH_IN, STANDARD_MARGIN_IN } from './config.js';
 import { ApiError, badRequest, notFound } from './errors.js';
 import { getFormat, loadFormats } from './formats.js';
 import { HOLIDAY_SETS } from './holidays.js';
@@ -10,7 +10,7 @@ import { thumbnail } from './images.js';
 import { generatePdf } from './renderPdf.js';
 import { renderCalendarHtml } from './renderHtml.js';
 import * as store from './storage.js';
-import { parseMonth, parseSettings } from './validate.js';
+import { parseMonth, parsePlacement, parseSettings } from './validate.js';
 import { defaultYear } from './calendarMath.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
@@ -21,7 +21,7 @@ export function apiRouter(): Router {
 
   r.get('/health', (_req, res) => void res.json({ status: 'ok' }));
 
-  r.get('/defaults', (_req, res) => void res.json({ year: defaultYear(), minYear: MIN_YEAR, maxYear: MAX_YEAR, maxUploadBytes: MAX_UPLOAD_BYTES }));
+  r.get('/defaults', (_req, res) => void res.json({ year: defaultYear(), minYear: MIN_YEAR, maxYear: MAX_YEAR, maxUploadBytes: MAX_UPLOAD_BYTES, pageWidthIn: PAGE_WIDTH_IN, pageHeightIn: PAGE_HEIGHT_IN, standardMarginIn: STANDARD_MARGIN_IN }));
 
   r.get('/formats', (_req, res) => void res.json([...loadFormats().values()]));
   r.get('/formats/:id', (req, res) => {
@@ -62,6 +62,9 @@ export function apiRouter(): Router {
       await fs.access(file);
       res.sendFile(file);
     }
+  });
+  r.patch('/calendars/:id/images/:month', async (req, res) => {
+    res.json(await store.updateImage(req.params.id, parseMonth(req.params.month), parsePlacement(req.body)));
   });
   r.delete('/calendars/:id/images/:month', async (req, res) => void res.json(await store.removeImage(req.params.id, parseMonth(req.params.month))));
 

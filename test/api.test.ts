@@ -109,6 +109,40 @@ test('pictures: upload, downscale, replace, reject bad types, remove', async () 
   assert.equal(removed.images['3'], null);
 });
 
+test('picture placement: defaults, fit and pan, validation, reset on replace, rendered sizes', async () => {
+  const cal = await (await json('POST', '/calendars', {})).json();
+  const up = await (await fetch(`${base}/calendars/${cal.id}/images/1`, { method: 'PUT', body: form(await photo(2000, 3000), 't.jpg', 'image/jpeg') })).json();
+  assert.deepEqual([up.images['1'].fit, up.images['1'].panX, up.images['1'].panY], ['contain', 0.5, 0.5]);
+
+  const styleOf = async () => {
+    const html = await (await fetch(`${base}/calendars/${cal.id}/preview.html`)).text();
+    const m = /<img[^>]*style="left:([\d.-]+)in;top:([\d.-]+)in;width:([\d.-]+)in;height:([\d.-]+)in"/.exec(html)!;
+    return m.slice(1).map(Number);
+  };
+  let [x, y, w, h] = await styleOf(); // contain: whole tall picture, borders left and right
+  assert.ok(Math.abs(h - 8) < 0.001 && Math.abs(y) < 0.001 && x > 2 && w < 6);
+
+  const patched = await (await json('PATCH', `/calendars/${cal.id}/images/1`, { fit: 'width', panY: 0 })).json();
+  assert.equal(patched.images['1'].fit, 'width');
+  [x, y, w, h] = await styleOf(); // width: page wide, 15.75 in tall, top part shown
+  assert.ok(Math.abs(w - 10.5) < 0.001 && Math.abs(h - 15.75) < 0.001 && Math.abs(y) < 0.001);
+  await json('PATCH', `/calendars/${cal.id}/images/1`, { panY: 1 });
+  [x, y, w, h] = await styleOf(); // bottom part shown
+  assert.ok(Math.abs(y - (8 - 15.75)) < 0.001);
+
+  await json('PATCH', `/calendars/${cal.id}`, { margin: 'none' });
+  [x, y, w, h] = await styleOf(); // no margin: page is 11 x 8.5
+  assert.ok(Math.abs(w - 11) < 0.001 && Math.abs(h - 16.5) < 0.001);
+
+  assert.equal((await json('PATCH', `/calendars/${cal.id}/images/1`, { fit: 'stretch' })).status, 400);
+  assert.equal((await json('PATCH', `/calendars/${cal.id}/images/1`, { panX: 2 })).status, 400);
+  assert.equal((await json('PATCH', `/calendars/${cal.id}/images/1`, {})).status, 400);
+  assert.equal((await json('PATCH', `/calendars/${cal.id}/images/5`, { fit: 'width' })).status, 404); // no picture there
+
+  const again = await (await fetch(`${base}/calendars/${cal.id}/images/1`, { method: 'PUT', body: form(await photo(3000, 2000), 'w.jpg', 'image/jpeg') })).json();
+  assert.deepEqual([again.images['1'].fit, again.images['1'].panY], ['contain', 0.5]); // a new picture starts fresh
+});
+
 test('GENERATE produces a 26-page 11x8.5 in PDF', { timeout: 120_000 }, async () => {
   const cal = await (await json('POST', '/calendars', { name: 'Test', year: 2027, holidays: ['us-federal', 'catholic-obligation'] })).json();
   for (const [m, w, h] of [[1, 4000, 3000], [2, 3000, 4500]] as const) {

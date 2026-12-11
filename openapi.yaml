@@ -11,7 +11,7 @@ paths:
   /health: { get: { summary: Liveness check, responses: { '200': { description: '{"status":"ok"}' } } } }
   /defaults:
     get:
-      summary: Default year (current year, next year in December), year limits, upload limit
+      summary: Default year (current year, next year in December), year limits, upload limit, page size and standard margin
       responses: { '200': { description: OK } }
   /formats:
     get: { summary: List pre-configured calendar formats, responses: { '200': { description: Array of Format } } }
@@ -48,6 +48,24 @@ paths:
     get:
       summary: The stored picture. Add ?w=<50..3300> for a JPEG thumbnail of that width.
       responses: { '200': { description: Image }, '404': { description: No picture for that month } }
+    patch:
+      summary: Choose how the picture is sized and which part shows (a new upload resets these)
+      description: |
+        `fit`: `contain` (whole picture, borders where needed), `width` (as wide as the page, cropped if taller) or
+        `height` (as tall as the page, cropped if wider). `panX`/`panY` (0 to 1, default 0.5) pick the visible part
+        on the axis where the picture is cropped: 0 = left/top edge, 1 = right/bottom edge. Aspect ratio is always kept.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                fit: { type: string, enum: [contain, width, height] }
+                panX: { type: number, minimum: 0, maximum: 1 }
+                panY: { type: number, minimum: 0, maximum: 1 }
+      responses: { '200': { description: Calendar }, '400': { description: Validation error }, '404': { description: No picture for that month } }
     delete: { summary: Remove the picture, responses: { '200': { description: Calendar } } }
   /calendars/{id}/preview.html:
     get: { summary: The intermediate HTML used for the PDF, for previewing in a browser, parameters: [{ $ref: '#/components/parameters/calendarId' }], responses: { '200': { description: HTML } } }

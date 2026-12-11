@@ -37,6 +37,7 @@ src/locale.ts       month/weekday names, labels per language
 src/formats.ts      loads and validates formats/*.json
 src/storage.ts      calendars on disk (data/calendars/<id>/calendar.json + images/)
 src/images.ts       JPEG/PNG validation, EXIF rotate, downscale to page size at 300 DPI
+src/layout.ts       picture placement (fit + pan) in inches; mirrored in public/app.js (keep in step)
 src/renderHtml.ts   Calendar + Format -> one HTML document (pages in print order)
 src/renderPdf.ts    HTML -> PDF with Playwright
 src/validate.ts     request validation   src/api.ts  REST routes   src/app.ts / server.ts
@@ -56,6 +57,8 @@ test/               node:test suites (logic + API + real PDF generation)
   before touching the file system.
 - Keep errors as `{"error": {"code", "message"}}` and messages written for the end user.
 - Dates are handled in UTC (`Date.UTC`) to avoid time-zone surprises.
+- Pictures are positioned by computed inches (`placePicture`), never by CSS `object-fit` or percentage heights. If you
+  change the placement rules, change `src/layout.ts` and `placePicture` in `public/app.js` together, and the tests.
 - Update `openapi.yaml` whenever an endpoint changes.
 - When you finish a piece of work: run `npm run typecheck && npm test`, tick the item in `plan.md`, and note any new
   decision in `README.md` ("Decisions").

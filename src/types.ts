@@ -39,6 +39,8 @@ export interface CalendarFormat {
   defaultHolidays: string[];
 }
 
+export type ImageFit = 'contain' | 'width' | 'height';
+
 export interface ImageRef {
   /** File name inside the calendar's images folder, e.g. "3.jpg". */
   file: string;
@@ -46,6 +48,11 @@ export interface ImageRef {
   height: number;
   originalName: string;
   uploadedAt: string;
+  /** How the picture is sized on its page: whole picture, match page width, or match page height. */
+  fit: ImageFit;
+  /** Which part is shown when the picture is cropped: 0 = left/top edge, 1 = right/bottom edge. */
+  panX: number;
+  panY: number;
 }
 
 export type MarginMode = 'standard' | 'none';
