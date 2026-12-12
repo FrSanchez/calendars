@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
-import { CHROMIUM_PATH, PAGE_HEIGHT_IN, PAGE_WIDTH_IN } from './config.js';
-import { buildDir } from './storage.js';
-import { fontDataUri, renderCalendarHtml } from './renderHtml.js';
+import { CHROMIUM_PATH, FONTS_DIR, PAGE_HEIGHT_IN, PAGE_WIDTH_IN } from './config.js';
+import { renderCalendarHtml } from '../public/shared/renderHtml.js';
 import type { Calendar, CalendarFormat } from './types.js';
 
 let browserPromise: Promise<Browser> | null = null;
@@ -25,16 +26,14 @@ export async function closeBrowser(): Promise<void> {
   await b?.close();
 }
 
-/**
- * Writes the intermediate HTML (data/calendars/<id>/build/calendar.html, images linked by relative path,
- * fonts embedded) and prints it to an 11 x 8.5 in PDF with Chromium.
- */
-export async function generatePdf(cal: Calendar, format: CalendarFormat): Promise<Buffer> {
-  const dir = buildDir(cal.id);
-  await fs.mkdir(dir, { recursive: true });
+/** Writes a self-contained print layout with relative links to the processed images. */
+export async function generatePdf(cal: Calendar, format: CalendarFormat, dir: string): Promise<Buffer> {
   const html = renderCalendarHtml(cal, format, {
-    imageHref: (_m, file) => `../images/${file}`,
-    fontSrc: fontDataUri,
+    imageHref: (_month: number, file: string) => file,
+    fontSrc: (file: string) => {
+      const data = readFileSync(path.join(FONTS_DIR, path.basename(file)));
+      return `data:font/ttf;base64,${data.toString('base64')}`;
+    },
   });
   const htmlFile = path.join(dir, 'calendar.html');
   await fs.writeFile(htmlFile, html);
@@ -42,7 +41,7 @@ export async function generatePdf(cal: Calendar, format: CalendarFormat): Promis
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
-    await page.goto(`file://${htmlFile}`, { waitUntil: 'load' });
+    await page.goto(pathToFileURL(htmlFile).href, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     const pdf = await page.pdf({
       width: `${PAGE_WIDTH_IN}in`,

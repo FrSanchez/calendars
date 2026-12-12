@@ -97,3 +97,8 @@ dialog.wide h2{margin-bottom:.75rem}
 .choice.fit{align-items:flex-start;padding:.3rem 0}
 .choice.fit input{margin-top:.3rem}
 .dialog-actions .spacer{flex:1}
+
+#preview { width: min(74rem, calc(100% - 1.5rem)); max-width: none; max-height: none; padding: 0; }
+.preview-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; }
+.preview-header h2 { margin: 0; }
+#preview iframe { display: block; width: 100%; height: min(76vh, 67rem); border: 0; }

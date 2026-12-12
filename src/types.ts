@@ -42,12 +42,10 @@ export interface CalendarFormat {
 export type ImageFit = 'contain' | 'width' | 'height';
 
 export interface ImageRef {
-  /** File name inside the calendar's images folder, e.g. "3.jpg". */
+  /** File name inside the render workspace. */
   file: string;
   width: number;
   height: number;
-  originalName: string;
-  uploadedAt: string;
   /** How the picture is sized on its page: whole picture, match page width, or match page height. */
   fit: ImageFit;
   /** Which part is shown when the picture is cropped: 0 = left/top edge, 1 = right/bottom edge. */
@@ -58,7 +56,6 @@ export interface ImageRef {
 export type MarginMode = 'standard' | 'none';
 
 export interface Calendar {
-  id: string;
   name: string;
   year: number;
   formatId: string;
@@ -66,17 +63,6 @@ export interface Calendar {
   margin: MarginMode;
   /** Keys "1".."12". */
   images: Record<string, ImageRef | null>;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CalendarSummary {
-  id: string;
-  name: string;
-  year: number;
-  formatId: string;
-  imageCount: number;
-  updatedAt: string;
 }
 
 export type HolidayKind = 'federal' | 'obligation';

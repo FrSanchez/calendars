@@ -59,6 +59,12 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] Verified in a browser: dialog result equals the generated PDF page
 - [ ] Owner to confirm the original tall-picture problem is gone with their own photos (could not reproduce it here)
 
+### Follow-up 2: browser-local editing and PDF API
+- [x] Store drafts and a photo per month in IndexedDB. Support local import of existing drafts.
+- [x] Preview the complete calendar in the browser with a diagonal PREVIEW watermark on each month page.
+- [x] Send the settings, fit and pan, and optional photos in one request on Generate. Keep the API independently deployable.
+- [ ] Migrate the backend to AWS Lambda and choose a transport for full-size inputs and outputs.
+
 ## Ideas for future development
 - Zoom beyond the page-fit sizes (free scale) and per-picture rotation
 - More picture layouts (2, 3 or 4 pictures per page, collage, picture plus caption), selectable per month

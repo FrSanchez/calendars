@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placePicture } from '../src/layout.ts';
+import { placePicture } from '../public/shared/layout.js';
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 const BOX = [10.5, 8] as const; // page minus 0.25 in margins

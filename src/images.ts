@@ -13,7 +13,7 @@ export interface ProcessedImage {
  * Validates a JPEG/PNG upload (by content, not by file name), applies EXIF rotation and
  * downscales it so it never exceeds a full page at PRINT_DPI. Never enlarges.
  */
-export async function processImage(input: Buffer): Promise<ProcessedImage> {
+export async function processImage(input: string): Promise<ProcessedImage> {
   let meta: sharp.Metadata;
   try {
     meta = await sharp(input).metadata();
@@ -26,13 +26,13 @@ export async function processImage(input: Buffer): Promise<ProcessedImage> {
   const maxH = Math.round(PAGE_HEIGHT_IN * PRINT_DPI);
   const pipeline = sharp(input).rotate().resize(maxW, maxH, { fit: 'inside', withoutEnlargement: true });
   const hasAlpha = meta.format === 'png' && Boolean(meta.hasAlpha);
-  const { data, info } = hasAlpha
-    ? await pipeline.png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true })
-    : await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer({ resolveWithObject: true });
-  return { data, ext: hasAlpha ? 'png' : 'jpg', width: info.width, height: info.height };
-}
-
-/** Small preview for the web UI. */
-export async function thumbnail(file: string, width: number): Promise<Buffer> {
-  return sharp(file).resize({ width, withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
+  try {
+    const output = hasAlpha
+      ? pipeline.png({ compressionLevel: 9 })
+      : pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 90, chromaSubsampling: '4:4:4' });
+    const { data, info } = await output.toBuffer({ resolveWithObject: true });
+    return { data, ext: hasAlpha ? 'png' : 'jpg', width: info.width, height: info.height };
+  } catch {
+    throw badRequest('The file is not a readable image. Use JPEG or PNG.');
+  }
 }

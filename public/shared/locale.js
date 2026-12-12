@@ -1,13 +1,4 @@
-import type { Language } from './types.js';
-
-interface Locale {
-  months: string[];
-  weekdays: string[]; // Sunday first
-  coverSubtitle: string;
-  obligation: string;
-}
-
-const LOCALES: Record<Language, Locale> = {
+const LOCALES = {
   en: {
     months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
     weekdays: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
@@ -21,7 +12,6 @@ const LOCALES: Record<Language, Locale> = {
     obligation: 'Día de precepto',
   },
 };
-
-export function getLocale(lang: Language): Locale {
+export function getLocale(lang) {
   return LOCALES[lang];
 }

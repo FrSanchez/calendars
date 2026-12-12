@@ -1,38 +1,18 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { FONTS_DIR, PAGE_HEIGHT_IN, PAGE_WIDTH_IN, STANDARD_MARGIN_IN } from './config.js';
+import { PAGE_HEIGHT_IN, PAGE_WIDTH_IN, STANDARD_MARGIN_IN } from './config.js';
 import { monthGrid, isoDate } from './calendarMath.js';
 import { holidaysFor } from './holidays.js';
 import { placePicture } from './layout.js';
 import { getLocale } from './locale.js';
-import type { Calendar, CalendarFormat, Holiday } from './types.js';
-
-export interface RenderOptions {
-  /** URL to use for the picture of a month (1-12). Must be resolvable by the browser rendering the page. */
-  imageHref: (month: number, file: string) => string;
-  /** How to reference bundled font files. */
-  fontSrc: (file: string) => string;
-  /** Adds screen-only styling (grey desk, shadows) for browser previews. Printing is unaffected. */
-  preview?: boolean;
-}
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const IN = (n: number) => `${+n.toFixed(4)}in`;
-
-export function fontDataUri(file: string): string {
-  const data = fs.readFileSync(path.join(FONTS_DIR, path.basename(file)));
-  return `data:font/ttf;base64,${data.toString('base64')}`;
-}
-
-function fontFaces(format: CalendarFormat, opts: RenderOptions): string {
-  const family = format.font.family.split(',')[0]!.trim().replace(/^['"]|['"]$/g, '');
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const IN = (n) => `${+n.toFixed(4)}in`;
+function fontFaces(format, opts) {
+  const family = format.font.family.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
   return (format.font.files ?? [])
     .map((f) => `@font-face{font-family:'${family}';src:url('${opts.fontSrc(f.file)}') format('truetype');font-weight:${f.weight};font-style:${f.style ?? 'normal'};}`)
     .join('\n');
 }
-
-const NUM_POS: Record<string, string> = {
+const NUM_POS = {
   'top-left': 'top:.07in;left:.09in;',
   'top-center': 'top:.07in;left:50%;transform:translateX(-50%);',
   'top-right': 'top:.07in;right:.09in;',
@@ -41,12 +21,11 @@ const NUM_POS: Record<string, string> = {
   'bottom-center': 'bottom:.07in;left:50%;transform:translateX(-50%);',
   'bottom-right': 'bottom:.07in;right:.09in;',
 };
-
-function css(format: CalendarFormat, marginIn: number, opts: RenderOptions): string {
+function css(format, marginIn, opts) {
   const f = format;
   const sz = f.fontSizesPt;
   const c = f.colors;
-  const [vert, horiz] = f.dayNumberPosition === 'center' ? ['center', 'center'] : (f.dayNumberPosition.split('-') as [string, string]);
+  const [vert, horiz] = f.dayNumberPosition === 'center' ? ['center', 'center'] : f.dayNumberPosition.split('-');
   const numberOnTop = vert === 'top';
   const holAlign = horiz === 'right' ? 'right' : horiz === 'center' ? 'center' : 'left';
   const cols = f.grid.columnWidths.map((w) => `${w}fr`).join(' ');
@@ -81,59 +60,63 @@ body{font-family:${f.font.family};color:${c.ink};-webkit-print-color-adjust:exac
 .hol .fed{color:${c.holiday};font-weight:600}
 .hol .ob{color:${c.obligation};font-style:italic}
 .hol .ob b{font-weight:600;font-style:normal}
-${opts.preview ? `@media screen{body{background:#6b7280;padding:.4in 0}.page{margin:0 auto .4in;box-shadow:0 .03in .2in rgba(0,0,0,.35)}}` : ''}`;
+${opts.preview ? `.watermark{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-37.7deg);pointer-events:none;color:#17212e;opacity:.24;font:900 2.35in/1 system-ui,sans-serif;letter-spacing:.1in}
+@media screen{body{background:#6b7280;padding:.4in 0}.page{margin:0 auto .4in;box-shadow:0 .03in .2in rgba(0,0,0,.35);zoom:var(--preview-zoom,1)}}` : ''}`;
 }
-
-function holidayHtml(list: Holiday[], obligationLabel: string): string {
-  if (!list.length) return '';
+function holidayHtml(list, obligationLabel) {
+  if (!list.length)
+    return '';
   const lines = list
-    .map((h) =>
-      h.kind === 'federal'
-        ? `<div class="fed">${esc(h.name)}</div>`
-        : `<div class="ob">${h.name ? `<b>${esc(h.name)}</b><br>` : ''}${esc(obligationLabel)}</div>`,
-    )
+    .map((h) => h.kind === 'federal'
+    ? `<div class="fed">${esc(h.name)}</div>`
+    : `<div class="ob">${h.name ? `<b>${esc(h.name)}</b><br>` : ''}${esc(obligationLabel)}</div>`)
     .join('');
   return `<div class="hol">${lines}</div>`;
 }
-
-function monthPage(cal: Calendar, format: CalendarFormat, month: number): string {
+function monthPage(cal, format, month, preview) {
   const locale = getLocale(format.language);
   const holidays = holidaysFor(cal.year, cal.holidays, format.language);
   const weeks = monthGrid(cal.year, month, format.weekStart, format.grid.rows === 6 ? 6 : 0);
-  const heads = Array.from({ length: 7 }, (_, c) => `<div>${esc(cap(locale.weekdays[(format.weekStart + c) % 7]!))}</div>`).join('');
+  const heads = Array.from({ length: 7 }, (_, c) => `<div>${esc(cap(locale.weekdays[(format.weekStart + c) % 7]))}</div>`).join('');
   const cells = weeks
     .flat()
     .map((day, i) => {
-      const weekday = (format.weekStart + (i % 7)) % 7;
-      const we = weekday === 0 || weekday === 6 ? ' we' : '';
-      if (day === null) return `<div class="cell${we}"></div>`;
-      const hol = holidayHtml(holidays.get(isoDate(cal.year, month, day)) ?? [], locale.obligation);
-      return `<div class="cell${we}"><span class="num">${day}</span>${hol}</div>`;
-    })
+    const weekday = (format.weekStart + (i % 7)) % 7;
+    const we = weekday === 0 || weekday === 6 ? ' we' : '';
+    if (day === null)
+      return `<div class="cell${we}"></div>`;
+    const hol = holidayHtml(holidays.get(isoDate(cal.year, month, day)) ?? [], locale.obligation);
+    return `<div class="cell${we}"><span class="num">${day}</span>${hol}</div>`;
+  })
     .join('');
   const rowSize = format.grid.rowHeightIn === 'fill' ? 'minmax(0,1fr)' : IN(format.grid.rowHeightIn);
-  return `<section class="page month"><div class="title"><span>${esc(cap(locale.months[month - 1]!))}</span><span class="year">${cal.year}</span></div><div class="weekdays">${heads}</div><div class="grid" style="grid-template-rows:repeat(${weeks.length},${rowSize})">${cells}</div></section>`;
+  const watermark = preview
+    ? '<span class="watermark" aria-hidden="true">PREVIEW</span>'
+    : '';
+  return `<section class="page month"><div class="title"><span>${esc(cap(locale.months[month - 1]))}</span><span class="year">${cal.year}</span></div><div class="weekdays">${heads}</div><div class="grid" style="grid-template-rows:repeat(${weeks.length},${rowSize})">${cells}</div>${watermark}</section>`;
 }
-
 /**
  * Builds the whole document as one HTML file. Page order (printed double-sided):
  * 1 cover, then for each month a picture page followed by the month page, and a blank last page.
+ * @param {import('../../src/types.js').Calendar} cal
+ * @param {import('../../src/types.js').CalendarFormat} format
+ * @param {{ imageHref: (month: number, file: string) => string, fontSrc: (file: string) => string, preview?: boolean }} opts
  */
-export function renderCalendarHtml(cal: Calendar, format: CalendarFormat, opts: RenderOptions): string {
+export function renderCalendarHtml(cal, format, opts) {
   const marginIn = cal.margin === 'none' ? 0 : STANDARD_MARGIN_IN;
   const locale = getLocale(format.language);
-  const pages: string[] = [];
+  const pages = [];
   pages.push(`<section class="page cover"><div class="name">${esc(cal.name)}</div><div class="rule"></div><div class="year">${cal.year}</div><div class="sub">${esc(locale.coverSubtitle)}</div></section>`);
   for (let m = 1; m <= 12; m++) {
     const img = cal.images[String(m)];
-    const label = esc(`${cap(locale.months[m - 1]!)} ${cal.year}`);
+    const label = esc(`${cap(locale.months[m - 1])} ${cal.year}`);
     let picture = '';
     if (img) {
       const p = placePicture({ ...img, fit: img.fit ?? 'contain', panX: img.panX ?? 0.5, panY: img.panY ?? 0.5 }, PAGE_WIDTH_IN - 2 * marginIn, PAGE_HEIGHT_IN - 2 * marginIn);
       picture = `<div class="frame"><img src="${esc(opts.imageHref(m, img.file))}" alt="${label}" style="left:${IN(p.x)};top:${IN(p.y)};width:${IN(p.w)};height:${IN(p.h)}"></div>`;
     }
     pages.push(`<section class="page picture">${picture}</section>`);
-    pages.push(monthPage(cal, format, m));
+    pages.push(monthPage(cal, format, m, opts.preview));
   }
   pages.push('<section class="page blank"></section>');
   return `<!doctype html>

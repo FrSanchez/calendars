@@ -9,18 +9,23 @@ npm install
 npx playwright install chromium    # once. Or set CHROMIUM_PATH to an existing Chromium
 npm run dev                        # http://localhost:3000
 ```
-Production style: `npm run build && npm start`. Tests: `npm test`. Settings: `PORT`, `DATA_DIR` (default `./data`),
-`CHROMIUM_PATH`.
+Production style uses `npm run build && npm start`. Run `npm run typecheck && npm test` to verify changes. Set
+`CHROMIUM_PATH` if you want to use an existing browser executable and `PORT` to change the local listen port.
 
-Open the page: you see your saved calendars (modify, delete, or start a new one). In the editor choose the year,
-format, margins and holidays, add up to 12 photos, and press **GENERATE** (top or bottom). Every change is saved
-automatically, and drafts survive a server restart.
+Open a draft, choose the year, format, margins and holidays, and add up to twelve photos, one per month. The browser saves
+the draft, original photos and fit settings in IndexedDB. **Preview pages** opens the full calendar with a diagonal
+**PREVIEW** watermark on each month grid. **GENERATE** sends the settings and selected photos together and downloads
+the print-ready PDF. Drafts belong to the browser profile and frontend origin. They survive reloads and server restarts.
+
+To bring over a draft from the previous version, choose **Import saved calendars** and select the old `data/calendars`
+folder (or the corresponding folder under your former `DATA_DIR`). The browser reads it locally, keeps the original
+folder intact, and skips duplicates. Import works with folder selection in browsers such as Chromium.
 
 ## What the PDF contains (26 pages)
 | Page | Content |
 |---|---|
 | 1 | Cover: calendar name and year |
-| 2, 4, 6 ... 24 | Picture of the month (January is page 2), centered at the largest size that fits, never cropped or stretched |
+| 2, 4, 6 ... 24 | Picture of the month (January is page 2), placed with the selected fit and pan settings, preserving aspect ratio |
 | 3, 5, 7 ... 25 | The month: a grid filling the page, 7 columns, one square per day, holidays in the cells |
 | 26 | Blank (for now) |
 
@@ -34,8 +39,7 @@ ratio is always kept. The picture is placed inside the margins, and the choices 
 - **Match page height**: as tall as the page. A wide picture is cropped, and you drag it left or right.
 
 The Adjust dialog shows the part that will not print faded. Arrow keys also move the picture. Pictures that are cropped
-carry a "Cropped" tag in the grid. Replacing a picture resets it to "Whole picture", centered. Over the API:
-`PATCH /api/calendars/:id/images/:month` with `{"fit": "width", "panY": 1}`.
+carry a "Cropped" tag in the grid. Replacing a picture resets it to "Whole picture", centered.
 
 Printing tip: choose double-sided printing and test with a few pages first. The flip direction that keeps the back
 of each sheet upright when pages turn like a notepad depends on your printer's driver.
@@ -50,38 +54,60 @@ Holidays are chosen per calendar: **US federal holidays** and **Catholic holy da
 "Holy Day of Obligation". Rules used: Jan 1, Aug 15 and Nov 1 are not obligatory on a Saturday or Monday; Dec 8 is not on
 a Sunday; Ascension stays on Thursday. Dioceses vary, so check yours.
 
+## Run the frontend and API separately
+
+The default localhost command serves both. For a standalone API, use `API_ONLY=1 npm start` after building, or mount
+the Express app returned by `createApiApp()` from `src/app.ts` in your HTTP adapter. Include `formats/`, `fonts/`,
+the compiled `dist/` tree, the production dependencies and a compatible Chromium in the backend package.
+
+For a separate frontend, publish the contents of `public/` to a static HTTPS host and publish the bundled `fonts/`
+at `fonts/` alongside `index.html`. Set the `calendar-api` meta tag in `index.html` to the full API base URL,
+including `/api`, and set `FRONTEND_ORIGIN` on the backend to the exact frontend origin with no trailing slash.
+The browser fetches the format catalog on startup and can reuse a cached catalog if the API is temporarily unavailable.
+
+The local Express adapter accepts full-resolution multipart batches. For Lambda, standard synchronous invocation
+budgets 6 MB each for the request and the response, and a full photo calendar can exceed either limit.
+For full-size jobs, the deployment needs a transport such as direct-to-S3 uploads and PDF downloads, with the render
+request carrying object references. Start photo transfers when the user clicks Generate. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+
 ## REST API
-Full description in `openapi.yaml`. Summary:
+
+The contract is in `openapi.yaml`.
+
 ```
-GET    /api/formats, /api/formats/:id, /api/holiday-sets, /api/defaults
-GET    /api/calendars                      POST /api/calendars
-GET    /api/calendars/:id                  PATCH /api/calendars/:id        DELETE /api/calendars/:id
-PUT    /api/calendars/:id/images/:month    GET (?w=width)   PATCH (fit, panX, panY)   DELETE
-                                           month = 1..12, multipart field "image"
-GET    /api/calendars/:id/preview.html     the intermediate HTML
-POST   /api/calendars/:id/generate         returns the PDF
+GET  /api/health     Liveness
+GET  /api/catalog    Format definitions and default format ID
+POST /api/generate   Multipart settings and optional month1–month12 files. Returns a PDF.
 ```
-A separate program can build a whole calendar with `npm run example` (see `scripts/generate-example.mjs`):
+
+Send a text field named `settings` containing JSON and a JPEG or PNG file named `month1` through `month12` for
+each filled slot. `settings.photos` is an optional map of placement values keyed by month number. For example,
+`{"year":2027,"formatId":"modern","photos":{"1":{"fit":"width","panY":1}}}` uses the supplied `month1` image
+and keeps the bottom visible when it is cropped.
+
+A separate program can build a whole calendar using the same endpoint.
+
 ```bash
 node scripts/generate-example.mjs --year 2027 --format modern --images ./photos --holidays us-federal,catholic-obligation --out my.pdf
 ```
 
 ## How it works
-`Calendar` + `Format` -> `renderHtml.ts` builds one HTML file (CSS grid, `@page { size: 11in 8.5in }`) -> written to
-`data/calendars/<id>/build/calendar.html` with relative links to the pictures -> Playwright prints it to PDF. Uploaded
-pictures are validated by content (JPEG/PNG only, up to 25 MB), rotated per EXIF, and downscaled to at most 3300 x 2550 px
-(a full page at 300 DPI); they are never enlarged.
+
+The browser and Chromium share the same native JavaScript templates, calendar math, holiday rules and picture
+placement in `public/shared/`. For a final PDF, Express validates images by content (JPEG or PNG, up to 25 MiB each).
+Sharp applies EXIF orientation and downsizes them to at most 3300 × 2550 px without enlarging them. The server writes
+an intermediate `calendar.html` and the processed photos in a unique work directory, prints the HTML with Chromium,
+then removes the directory. Set `RENDER_TMP_DIR` to choose an existing scratch location or `RENDER_ARTIFACTS_DIR`
+to retain successful intermediate HTML and processed photos locally for inspection.
 
 ## Decisions
-- HTML/CSS + Playwright over LaTeX (heavy dependency, awkward exact grids), Markdown + pandoc (weak page control) and
-  PDFKit (everything drawn by hand). CSS grid maps naturally onto a calendar and the HTML doubles as a preview.
-- Files on disk instead of a database: simple, inspectable, and easy to back up (`data/`).
-- Express binds to 127.0.0.1 only; there is no authentication because it runs locally.
-- A PNG without transparency is stored as JPEG (much smaller); PNGs with transparency stay PNG.
-- Default year: the current year, except in December when it is next year.
-- Picture placement is computed (size and offset in inches, in `src/layout.ts`) and written into the HTML, instead of
-  relying on CSS `object-fit`/percentage heights, so the PDF cannot depend on how a browser resolves them. The UI
-  repeats the same few lines of math in `public/app.js`; keep the two in step (tests cover the server side).
+
+- HTML/CSS and Playwright produce the PDF. The browser uses the same templates with local photo URLs and preview watermark styling.
+- IndexedDB keeps drafts and photos with the frontend. One multipart request carries the photos, placement and style for each PDF render. This keeps render jobs independent.
+- Optional artifact retention preserves the intermediate HTML and processed photos for local inspection.
+- Express binds to 127.0.0.1 for local use. The optional CORS origin setting allows a separately hosted frontend to read API responses.
+- A PNG without transparency becomes a JPEG for print. PNGs with transparency stay PNG.
+- The default year is the current year, advancing to the next year in December.
 
 ## Record of the conversation
 The project was defined in a conversation; this is what was agreed.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultYear, monthGrid } from '../src/calendarMath.ts';
-import { easter, holidaysFor } from '../src/holidays.ts';
+import { defaultYear, monthGrid } from '../public/shared/calendarMath.js';
+import { easter, holidaysFor } from '../public/shared/holidays.js';
 import { validateFormat, loadFormats } from '../src/formats.ts';
 
 const names = (year: number, sets: string[], date: string) => (holidaysFor(year, sets, 'en').get(date) ?? []).map((h) => h.name);

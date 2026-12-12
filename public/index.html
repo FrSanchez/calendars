@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="calendar-api" content="./api">
   <title>Calendar Builder</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +24,13 @@
     </form>
   </dialog>
   <dialog id="adjust" class="wide"></dialog>
-  <script src="/app.js"></script>
+  <dialog id="preview" class="wide" aria-labelledby="preview-title">
+    <div class="preview-header">
+      <h2 id="preview-title">Calendar preview</h2>
+      <form method="dialog"><button class="btn">Close</button></form>
+    </div>
+    <iframe title="Calendar pages" sandbox="allow-same-origin"></iframe>
+  </dialog>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

@@ -1,103 +1,117 @@
-import path from 'node:path';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import express, { Router } from 'express';
 import multer from 'multer';
-import { MAX_UPLOAD_BYTES, MAX_YEAR, MIN_YEAR, PAGE_HEIGHT_IN, PAGE_WIDTH_IN, STANDARD_MARGIN_IN } from './config.js';
+import { defaultYear } from '../public/shared/calendarMath.js';
+import { MAX_UPLOAD_BYTES } from './config.js';
 import { ApiError, badRequest, notFound } from './errors.js';
-import { getFormat, loadFormats } from './formats.js';
-import { HOLIDAY_SETS } from './holidays.js';
-import { thumbnail } from './images.js';
+import { defaultFormatId, getFormat, loadFormats } from './formats.js';
+import { processImage } from './images.js';
 import { generatePdf } from './renderPdf.js';
-import { renderCalendarHtml } from './renderHtml.js';
-import * as store from './storage.js';
-import { parseMonth, parsePlacement, parseSettings } from './validate.js';
-import { defaultYear } from './calendarMath.js';
+import { parseRenderSettings } from './validate.js';
+import type { Calendar } from './types.js';
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
+const months = Array.from({ length: 12 }, (_, i) => i + 1);
+const uploadFields = months.map((month) => ({ name: `month${month}`, maxCount: 1 }));
+const renderDir = Symbol('renderDir');
+type RenderRequest = express.Request & { [renderDir]: string };
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, done) => done(null, (req as RenderRequest)[renderDir]),
+  }),
+  limits: { fileSize: MAX_UPLOAD_BYTES + 1, files: 12, fields: 1, fieldSize: 16 * 1024, parts: 14 },
+}).fields(uploadFields);
+
+function readUpload(req: express.Request, res: express.Response): Promise<void> {
+  if (!req.is('multipart/form-data')) throw badRequest('Send settings and photos as multipart/form-data.');
+  return new Promise((resolve, reject) => {
+    upload(req, res, (error: unknown) => {
+      if (!error) return resolve();
+      if (error instanceof multer.MulterError) {
+        if (error.code === 'LIMIT_FILE_SIZE') return reject(new ApiError(413, 'file_too_large', 'Each photo must be 25 MiB or smaller.'));
+        if (error.code === 'LIMIT_FIELD_VALUE') return reject(new ApiError(413, 'settings_too_large', 'Calendar settings are too large.'));
+        return reject(badRequest('Send one settings field and up to one photo per month (month1 through month12).'));
+      }
+      if (error instanceof Error && /^(Multipart:|Unexpected end of (form|file)|Malformed part header)/.test(error.message)) {
+        return reject(badRequest('The multipart request is incomplete or invalid.'));
+      }
+      reject(error);
+    });
+  });
+}
 
 export function apiRouter(): Router {
   const r = Router();
-  r.use(express.json({ limit: '100kb' }));
-
-  r.get('/health', (_req, res) => void res.json({ status: 'ok' }));
-
-  r.get('/defaults', (_req, res) => void res.json({ year: defaultYear(), minYear: MIN_YEAR, maxYear: MAX_YEAR, maxUploadBytes: MAX_UPLOAD_BYTES, pageWidthIn: PAGE_WIDTH_IN, pageHeightIn: PAGE_HEIGHT_IN, standardMarginIn: STANDARD_MARGIN_IN }));
-
-  r.get('/formats', (_req, res) => void res.json([...loadFormats().values()]));
-  r.get('/formats/:id', (req, res) => {
-    const f = getFormat(req.params.id);
-    if (!f) throw notFound('Format');
-    res.json(f);
-  });
-  r.get('/holiday-sets', (_req, res) => void res.json(HOLIDAY_SETS));
-
-  r.get('/calendars', async (_req, res) => void res.json(await store.listCalendars()));
-  r.post('/calendars', async (req, res) => {
-    const cal = await store.createCalendar(req.body === undefined ? {} : parseSettings(req.body));
-    res.status(201).location(`/api/calendars/${cal.id}`).json(cal);
-  });
-  r.get('/calendars/:id', async (req, res) => void res.json(await store.getCalendar(req.params.id)));
-  r.patch('/calendars/:id', async (req, res) => void res.json(await store.updateCalendar(req.params.id, parseSettings(req.body))));
-  r.delete('/calendars/:id', async (req, res) => {
-    await store.deleteCalendar(req.params.id);
-    res.status(204).end();
-  });
-
-  r.put('/calendars/:id/images/:month', upload.single('image'), async (req, res) => {
-    const month = parseMonth(req.params.month);
-    if (!req.file) throw badRequest('Send the picture as multipart/form-data in a field named "image".');
-    res.json(await store.setImage(req.params.id, month, req.file.buffer, req.file.originalname));
-  });
-  r.get('/calendars/:id/images/:month', async (req, res) => {
-    const month = parseMonth(req.params.month);
-    const cal = await store.getCalendar(req.params.id);
-    const img = cal.images[String(month)];
-    if (!img) throw notFound('Image');
-    const file = path.join(store.imagesDir(cal.id), img.file);
-    res.set('Cache-Control', 'private, max-age=0, must-revalidate');
-    const w = Number(req.query.w);
-    if (Number.isFinite(w) && w >= 50 && w <= 3300) {
-      res.type('jpeg').send(await thumbnail(file, Math.round(w)));
-    } else {
-      await fs.access(file);
-      res.sendFile(file);
+  const frontendOrigin = process.env.FRONTEND_ORIGIN;
+  r.use((req, res, next) => {
+    if (frontendOrigin) res.vary('Origin');
+    if (frontendOrigin && req.get('Origin') === frontendOrigin) {
+      res.set({
+        'Access-Control-Allow-Origin': frontendOrigin,
+        'Access-Control-Expose-Headers': 'Content-Disposition',
+      });
+      if (req.method === 'OPTIONS') {
+        res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').status(204).end();
+        return;
+      }
     }
+    next();
   });
-  r.patch('/calendars/:id/images/:month', async (req, res) => {
-    res.json(await store.updateImage(req.params.id, parseMonth(req.params.month), parsePlacement(req.body)));
-  });
-  r.delete('/calendars/:id/images/:month', async (req, res) => void res.json(await store.removeImage(req.params.id, parseMonth(req.params.month))));
+  r.get('/health', (_req, res) => void res.json({ status: 'ok' }));
+  r.get('/catalog', (_req, res) => void res.json({ formats: [...loadFormats().values()], defaultFormatId: defaultFormatId() }));
 
-  /** The intermediate HTML, handy to preview in a browser or debug the layout. */
-  r.get('/calendars/:id/preview.html', async (req, res) => {
-    const cal = await store.getCalendar(req.params.id);
-    const html = renderCalendarHtml(cal, getFormat(cal.formatId)!, {
-      imageHref: (m) => `/api/calendars/${cal.id}/images/${m}?v=${encodeURIComponent(cal.updatedAt)}`,
-      fontSrc: (file) => `/fonts/${file}`,
-      preview: true,
-    });
-    res.type('html').send(html);
-  });
+  r.post('/generate', async (req, res) => {
+    const artifactsDir = process.env.RENDER_ARTIFACTS_DIR;
+    const parent = artifactsDir ?? process.env.RENDER_TMP_DIR ?? os.tmpdir();
+    if (artifactsDir) await fs.mkdir(parent, { recursive: true });
+    const dir = await fs.mkdtemp(path.resolve(parent, 'calendar-'));
+    let output: { pdf: Buffer; filename: string } | undefined;
+    try {
+      (req as RenderRequest)[renderDir] = dir;
+      await readUpload(req, res);
+      const { settings, placements } = parseRenderSettings(req.body);
+      const files = req.files as Record<string, Express.Multer.File[]>;
+      for (const month of Object.keys(placements)) {
+        if (!files[`month${month}`]) throw badRequest(`Placement for month ${month} requires a photo.`);
+      }
 
-  r.post('/calendars/:id/generate', async (req, res) => {
-    const cal = await store.getCalendar(req.params.id);
-    const pdf = await generatePdf(cal, getFormat(cal.formatId)!);
-    const safe = cal.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'calendar';
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${safe}-${cal.year}.pdf"`, 'Content-Length': String(pdf.length) });
-    res.send(pdf);
+      const format = getFormat(settings.formatId ?? defaultFormatId())!;
+      const year = settings.year ?? defaultYear();
+      const cal: Calendar = {
+        name: settings.name ?? `My ${year} calendar`,
+        year,
+        formatId: format.id,
+        holidays: settings.holidays ?? [...format.defaultHolidays],
+        margin: settings.margin ?? 'standard',
+        images: {},
+      };
+      for (const month of months) {
+        const upload = files[`month${month}`]?.[0];
+        if (!upload) continue;
+        if (upload.size > MAX_UPLOAD_BYTES) throw new ApiError(413, 'file_too_large', 'Each photo must be 25 MiB or smaller.');
+        const img = await processImage(upload.path);
+        const file = `month${month}.${img.ext}`;
+        await fs.writeFile(path.join(dir, file), img.data);
+        await fs.unlink(upload.path);
+        cal.images[month] = { file, width: img.width, height: img.height, fit: 'contain', panX: 0.5, panY: 0.5, ...placements[month] };
+      }
+
+      const pdf = await generatePdf(cal, format, dir);
+      const name = cal.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'calendar';
+      output = { pdf, filename: `${name}-${cal.year}.pdf` };
+    } finally {
+      if (!artifactsDir || !output) await fs.rm(dir, { recursive: true, force: true });
+    }
+    res.set('Cache-Control', 'no-store').attachment(output.filename).send(output.pdf);
   });
 
   r.use((_req, _res, next) => next(notFound('Endpoint')));
-  r.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    if (err instanceof multer.MulterError) {
-      const tooBig = err.code === 'LIMIT_FILE_SIZE';
-      err = new ApiError(tooBig ? 413 : 400, tooBig ? 'file_too_large' : 'bad_upload', tooBig ? `The picture is larger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.` : err.message);
-    } else if (err instanceof SyntaxError) {
-      err = badRequest('Body is not valid JSON.');
-    }
+  r.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
     if (err instanceof ApiError) return void res.status(err.status).json({ error: { code: err.code, message: err.message } });
     console.error(err);
-    res.status(500).json({ error: { code: 'internal', message: err instanceof Error ? err.message : 'Unexpected error.' } });
+    res.status(500).json({ error: { code: 'internal', message: 'The PDF could not be generated.' } });
   });
   return r;
 }

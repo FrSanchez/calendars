@@ -1,9 +1,10 @@
-import { createApp } from './app.js';
-import { PORT, DATA_DIR } from './config.js';
+import { createApiApp, createApp } from './app.js';
+import { PORT } from './config.js';
 import { closeBrowser } from './renderPdf.js';
 
-const server = createApp().listen(PORT, '127.0.0.1', () => {
-  console.log(`Calendar Builder running at http://localhost:${PORT}  (data: ${DATA_DIR})`);
+const app = process.env.API_ONLY === '1' ? createApiApp() : createApp();
+const server = app.listen(PORT, '127.0.0.1', () => {
+  console.log(`Calendar Builder running at http://localhost:${PORT}`);
 });
 
 async function shutdown() {

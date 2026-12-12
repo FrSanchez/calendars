@@ -1,12 +1,24 @@
-'use strict';
+import { addDraft, deleteDraft, getDraft, listDrafts, updateDraft } from './drafts.js';
+import { importDrafts } from './importDrafts.js';
+import { readPhoto } from './photos.js';
+import { defaultYear } from './shared/calendarMath.js';
+import { MIN_YEAR, MAX_YEAR, PAGE_WIDTH_IN, PAGE_HEIGHT_IN, STANDARD_MARGIN_IN } from './shared/config.js';
+import { HOLIDAY_SETS } from './shared/holidays.js';
+import { clamp01, placePicture } from './shared/layout.js';
+import { renderCalendarHtml } from './shared/renderHtml.js';
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
-let meta = null;        // { defaults, formats, holidaySets }
-let cal = null;         // calendar being edited
-let saveTimer = null;
-let pendingPatch = {};
+const apiBase = new URL($('meta[name="calendar-api"]').content.replace(/\/$/, '') + '/', document.baseURI);
+const catalogKey = `calendar-builder:catalog:${apiBase.href}`;
+const previewUrls = new Map();
+const photoEdits = new Map();
+let catalog;
+let cal = null;
+let routeVersion = 0;
+let pendingSaves = 0;
+let pendingPhotos = 0;
 let generating = false;
 
 /* ---------- helpers ---------- */
@@ -23,11 +35,8 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-async function api(method, url, body) {
-  const opts = { method, headers: {} };
-  if (body instanceof FormData) opts.body = body;
-  else if (body !== undefined) { opts.headers['content-type'] = 'application/json'; opts.body = JSON.stringify(body); }
-  const res = await fetch('/api' + url, opts);
+async function api(route, options) {
+  const res = await fetch(new URL(route, apiBase), options);
   if (!res.ok) {
     let msg = `Request failed (${res.status}).`;
     try { msg = (await res.json()).error.message; } catch { /* not JSON */ }
@@ -57,56 +66,80 @@ function confirmDialog(text, okLabel) {
 }
 
 const formatDate = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-const formatName = (id) => meta.formats.find((f) => f.id === id)?.name ?? id;
+const formatName = (id) => catalog.formats.find((f) => f.id === id)?.name ?? id;
 
 /* ---------- library ---------- */
-async function showLibrary() {
-  await flushSave();
-  cal = null;
-  $('#topbar-actions').replaceChildren();
-  const list = await (await api('GET', '/calendars')).json();
+async function showLibrary(version) {
+  const list = (await listDrafts()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (version !== routeVersion) return;
   const create = h('button', { class: 'btn primary', onclick: createCalendar }, 'New calendar');
+  const directory = h('input', { type: 'file', webkitdirectory: true, hidden: true });
+  const importButton = h('button', { class: 'link', onclick: () => directory.click() }, 'Import saved calendars');
+  directory.addEventListener('change', async () => {
+    if (!directory.files.length) return;
+    importButton.disabled = true;
+    try {
+      const { imported, skipped } = await importDrafts(directory.files, catalog.formats);
+      toast(imported || skipped ? `Imported ${imported} drafts. Skipped ${skipped} existing or unreadable drafts.` : 'Choose the former data/calendars folder.', !imported);
+      if (version === routeVersion) await showLibrary(version);
+    } catch (e) { toast(e.message, true); }
+    finally { importButton.disabled = false; directory.value = ''; }
+  });
+  $('#topbar-actions').replaceChildren();
   app.replaceChildren(
-    h('div', { class: 'lib-head' }, h('div', {}, h('h1', {}, 'Your calendars'), h('p', { class: 'muted' }, 'Drafts are saved automatically. Open one to change its photos or format.')), list.length ? create : null),
+    h('div', { class: 'lib-head' }, h('div', {}, h('h1', {}, 'Your calendars'), h('p', { class: 'muted' }, 'Drafts are saved in this browser. Open one to change its photos or format.')), list.length ? create : null),
     list.length
       ? h('div', { class: 'cards' }, list.map(calendarCard))
       : h('div', { class: 'empty' }, h('h2', {}, 'No calendars yet'), h('p', { class: 'muted' }, 'Start one, add up to twelve photos, and download a print-ready PDF.'), create),
+    h('p', {}, importButton, directory),
   );
 }
 
 function calendarCard(c) {
   return h('article', { class: 'card' },
     h('h2', {}, c.name),
-    h('div', { class: 'meta' }, `${c.year} · ${formatName(c.formatId)} · ${c.imageCount} of 12 photos`, h('br'), `Edited ${formatDate(c.updatedAt)}`),
+    h('div', { class: 'meta' }, `${c.year} · ${formatName(c.formatId)} · ${Object.keys(c.images).length} of 12 photos`, h('br'), `Edited ${formatDate(c.updatedAt)}`),
     h('div', { class: 'actions' },
       h('a', { class: 'btn', href: `#/c/${c.id}` }, 'Modify'),
       h('button', { class: 'btn danger', onclick: async () => {
         if (!(await confirmDialog(`Delete “${c.name}” and its photos? This cannot be undone.`, 'Delete'))) return;
-        try { await api('DELETE', `/calendars/${c.id}`); toast('Calendar deleted.'); showLibrary(); } catch (e) { toast(e.message, true); }
+        try {
+          const version = routeVersion;
+          await deleteDraft(c.id);
+          toast('Calendar deleted.');
+          if (version === routeVersion) await showLibrary(version);
+        } catch (e) { toast(e.message, true); }
       } }, 'Delete')));
 }
 
 async function createCalendar() {
   try {
-    const created = await (await api('POST', '/calendars', {})).json();
+    const year = defaultYear();
+    const format = catalog.formats.find((f) => f.id === catalog.defaultFormatId);
+    const created = {
+      id: crypto.randomUUID(), name: `My ${year} calendar`, year, formatId: format.id,
+      holidays: [...format.defaultHolidays], margin: 'standard', images: {}, updatedAt: new Date().toISOString(),
+    };
+    await addDraft(created);
     location.hash = `#/c/${created.id}`;
   } catch (e) { toast(e.message, true); }
 }
 
 /* ---------- editor ---------- */
-async function showEditor(id) {
-  await flushSave();
-  try { cal = await (await api('GET', `/calendars/${id}`)).json(); }
-  catch (e) { toast(e.message, true); location.hash = '#/'; return; }
+async function showEditor(id, version) {
+  const draft = await getDraft(id);
+  if (version !== routeVersion) return;
+  if (!draft) { toast('That calendar could not be found in this browser.', true); location.hash = '#/'; return; }
+  cal = draft;
   renderEditor();
 }
 
 function generateButtons() {
-  return h('button', { class: 'btn primary gen', onclick: generate, disabled: generating }, generating ? 'GENERATING…' : 'GENERATE');
+  return h('button', { class: 'btn primary gen', onclick: generate, disabled: generating || pendingPhotos > 0 }, generating ? 'GENERATING…' : 'GENERATE');
 }
 
 function renderEditor() {
-  const { minYear, maxYear } = meta.defaults;
+  const minYear = MIN_YEAR, maxYear = MAX_YEAR;
   const sliderMin = 1990, sliderMax = 2100;
 
   const yearInput = h('input', { type: 'number', id: 'year', min: minYear, max: maxYear, value: cal.year, 'aria-label': 'Year' });
@@ -120,14 +153,14 @@ function renderEditor() {
   yearInput.addEventListener('change', () => setYear(yearInput.value));
   slider.addEventListener('input', () => setYear(slider.value));
 
-  const format = meta.formats.find((f) => f.id === cal.formatId);
+  const format = catalog.formats.find((f) => f.id === cal.formatId);
   const formatHint = h('p', { class: 'hint' }, format?.description ?? '');
   const formatSelect = h('select', { id: 'format', onchange: (e) => {
-    cal.formatId = e.target.value; formatHint.textContent = meta.formats.find((f) => f.id === cal.formatId).description;
+    cal.formatId = e.target.value; formatHint.textContent = catalog.formats.find((f) => f.id === cal.formatId).description;
     queueSave({ formatId: cal.formatId });
-  } }, meta.formats.map((f) => h('option', { value: f.id, selected: f.id === cal.formatId }, f.name)));
+  } }, catalog.formats.map((f) => h('option', { value: f.id, selected: f.id === cal.formatId }, f.name)));
 
-  const holidayBoxes = meta.holidaySets.map((s) => h('label', { class: 'choice' },
+  const holidayBoxes = HOLIDAY_SETS.map((s) => h('label', { class: 'choice' },
     h('input', { type: 'checkbox', checked: cal.holidays.includes(s.id), onchange: (e) => {
       cal.holidays = e.target.checked ? [...new Set([...cal.holidays, s.id])] : cal.holidays.filter((x) => x !== s.id);
       queueSave({ holidays: cal.holidays });
@@ -159,34 +192,36 @@ function renderEditor() {
       h('fieldset', {}, h('legend', {}, 'Holidays'), holidayBoxes)),
     h('div', { class: 'photos-head' },
       h('h2', {}, 'Photos'),
-      h('div', {}, h('span', { class: 'save-state', id: 'save-state' }, 'Saved'), ' ', h('a', { class: 'link', href: `/api/calendars/${cal.id}/preview.html`, target: '_blank', rel: 'noopener' }, 'Preview pages'))),
+      h('div', {}, h('span', { class: 'save-state', id: 'save-state' }, 'Saved'), ' ', h('button', { class: 'link', onclick: openPreview }, 'Preview pages'))),
     h('div', { class: 'tiles', id: 'tiles' }, Array.from({ length: 12 }, (_, i) => tile(i + 1))),
     h('div', { class: 'bottom' }, generateButtons()),
   );
 }
 
-/* ---------- picture placement (same math as src/layout.ts) ---------- */
-const clamp01 = (n) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5);
-
-function placePicture(img, boxW, boxH) {
-  const scale = img.fit === 'width' ? boxW / img.width : img.fit === 'height' ? boxH / img.height : Math.min(boxW / img.width, boxH / img.height);
-  const w = img.width * scale, hgt = img.height * scale;
-  return {
-    w, h: hgt,
-    x: w <= boxW ? (boxW - w) / 2 : (boxW - w) * clamp01(img.panX),
-    y: hgt <= boxH ? (boxH - hgt) / 2 : (boxH - hgt) * clamp01(img.panY),
-  };
+function photoUrl(image) {
+  if (!previewUrls.has(image.preview)) previewUrls.set(image.preview, URL.createObjectURL(image.preview));
+  return previewUrls.get(image.preview);
 }
 
-const marginIn = () => (cal.margin === 'none' ? 0 : meta.defaults.standardMarginIn);
+function releaseUnusedPhotoUrls() {
+  const used = new Set(Object.values(cal?.images ?? {}).map((image) => image.preview));
+  for (const [blob, url] of previewUrls) {
+    if (!used.has(blob)) {
+      URL.revokeObjectURL(url);
+      previewUrls.delete(blob);
+    }
+  }
+}
+
+const marginIn = () => cal.margin === 'none' ? 0 : STANDARD_MARGIN_IN;
 
 /**
  * A page-shaped sheet showing a picture the way it will print (inside the margins, cropped if it overflows).
  * With ghost, the cropped-away part is also shown faded. update(img) repositions without reloading the image.
  */
-function pictureSheet(month, img, { width, ghost = false }) {
-  const { pageWidthIn: PW, pageHeightIn: PH } = meta.defaults;
-  const src = `/api/calendars/${cal.id}/images/${month}?w=${width}&v=${encodeURIComponent(img.uploadedAt)}`;
+function pictureSheet(month, img, { ghost = false } = {}) {
+  const PW = PAGE_WIDTH_IN, PH = PAGE_HEIGHT_IN;
+  const src = photoUrl(img);
   const alt = `${MONTHS[month - 1]} photo (${img.originalName})`;
   const main = h('img', { src, alt, draggable: false });
   const ghostImg = ghost ? h('img', { src, alt: '', draggable: false, class: 'ghost' }) : null;
@@ -220,7 +255,7 @@ function openAdjust(month) {
   if (!orig) return;
   const draft = { ...orig };
   const d = $('#adjust');
-  const { sheet, update } = pictureSheet(month, draft, { width: 1600, ghost: true });
+  const { sheet, update } = pictureSheet(month, draft, { ghost: true });
   const stage = h('div', { class: 'stage', tabIndex: 0, role: 'group', 'aria-label': 'Picture preview. Drag it, or use the arrow keys, to choose which part shows.' }, sheet);
   const hint = h('p', { class: 'hint' });
   let info;
@@ -237,7 +272,7 @@ function openAdjust(month) {
   stage.addEventListener('pointerdown', (e) => {
     if (!(info.canX || info.canY)) return;
     stage.setPointerCapture(e.pointerId);
-    drag = { sx: e.clientX, sy: e.clientY, p: { ...info.placement }, inPerPx: meta.defaults.pageWidthIn / stage.getBoundingClientRect().width };
+    drag = { sx: e.clientX, sy: e.clientY, p: { ...info.placement }, inPerPx: PAGE_WIDTH_IN / stage.getBoundingClientRect().width };
   });
   stage.addEventListener('pointermove', (e) => {
     if (!drag) return;
@@ -265,8 +300,13 @@ function openAdjust(month) {
   const save = h('button', { class: 'btn primary', onclick: async (e) => {
     e.target.disabled = true;
     try {
-      cal = await (await api('PATCH', `/calendars/${cal.id}/images/${month}`, { fit: draft.fit, panX: draft.panX, panY: draft.panY })).json();
-      replaceTile(month);
+      const current = cal;
+      if (current.images[month] !== orig) { d.close(); return; }
+      await updateDraft(current.id, { images: { [month]: draft } });
+      if (cal === current && current.images[month] === orig) {
+        current.images[month] = draft;
+        replaceTile(month);
+      }
       d.close();
     } catch (err) { toast(err.message, true); e.target.disabled = false; }
   } }, 'Save');
@@ -284,11 +324,11 @@ function openAdjust(month) {
 
 function tile(month) {
   const img = cal.images[String(month)];
-  const input = h('input', { type: 'file', accept: 'image/jpeg,image/png', hidden: true, onchange: () => { if (input.files[0]) upload(month, input.files[0]); } });
+  const input = h('input', { type: 'file', accept: 'image/jpeg,image/png', hidden: true, onchange: () => { if (input.files[0]) choosePhoto(month, input.files[0]); } });
   const choose = () => input.click();
   const sheet = img
     ? (() => {
-        const { sheet: s } = pictureSheet(month, img, { width: 700 });
+        const { sheet: s } = pictureSheet(month, img);
         Object.assign(s, { role: 'button', tabIndex: 0, title: 'Adjust how this picture fits the page', onclick: () => openAdjust(month), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAdjust(month); } } });
         s.setAttribute('role', 'button'); s.setAttribute('tabindex', '0');
         s.classList.add('adjustable');
@@ -298,7 +338,7 @@ function tile(month) {
         h('span', { class: 'muted' }, 'Drop a JPEG or PNG here, or click to choose'));
   for (const ev of ['dragenter', 'dragover']) sheet.addEventListener(ev, (e) => { e.preventDefault(); sheet.classList.add('drag'); });
   for (const ev of ['dragleave', 'drop']) sheet.addEventListener(ev, () => sheet.classList.remove('drag'));
-  sheet.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) upload(month, e.dataTransfer.files[0]); });
+  sheet.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) choosePhoto(month, e.dataTransfer.files[0]); });
 
   return h('div', { class: 'tile', id: `tile-${month}` }, sheet,
     h('div', { class: 'tile-foot' }, h('span', { class: 'month' }, MONTHS[month - 1]),
@@ -311,84 +351,156 @@ function tile(month) {
 
 function replaceTile(month) { $(`#tile-${month}`)?.replaceWith(tile(month)); }
 
-async function upload(month, file) {
-  if (!/^image\/(jpeg|png)$/.test(file.type)) return toast('Only JPEG and PNG pictures are supported.', true);
-  if (file.size > meta.defaults.maxUploadBytes) return toast(`That picture is larger than ${meta.defaults.maxUploadBytes / 1024 / 1024} MB.`, true);
-  const sheet = $(`#tile-${month} .sheet`);
-  sheet?.append(h('div', { class: 'busy' }, 'Uploading…'));
+async function choosePhoto(month, file) {
+  const current = cal;
+  const key = `${current.id}/${month}`;
+  const edit = Symbol();
+  photoEdits.set(key, edit);
+  pendingPhotos++;
+  refreshGenerate();
+  const busy = h('div', { class: 'busy' }, 'Reading photo…');
+  $(`#tile-${month} .sheet`)?.append(busy);
   try {
-    const form = new FormData(); form.append('image', file);
-    cal = await (await api('PUT', `/calendars/${cal.id}/images/${month}`, form)).json();
-  } catch (e) { toast(e.message, true); }
-  replaceTile(month);
+    const image = await readPhoto(file);
+    if (photoEdits.get(key) !== edit) return;
+    await updateDraft(current.id, { images: { [month]: image } });
+    if (photoEdits.get(key) === edit) {
+      if (cal?.id === current.id) {
+        cal.images[month] = image;
+        replaceTile(month);
+      }
+      if (!cal && location.hash.replace(/^#/, '') === '/') await showLibrary(routeVersion);
+    }
+  } catch (e) { if (photoEdits.get(key) === edit) toast(e.message, true); }
+  finally {
+    busy.remove();
+    if (photoEdits.get(key) === edit) photoEdits.delete(key);
+    pendingPhotos--;
+    if (!$('#preview').open) releaseUnusedPhotoUrls();
+    refreshGenerate();
+  }
 }
 
 async function removeImage(month) {
-  try { cal = await (await api('DELETE', `/calendars/${cal.id}/images/${month}`)).json(); } catch (e) { return toast(e.message, true); }
-  replaceTile(month);
+  const current = cal;
+  const key = `${current.id}/${month}`;
+  photoEdits.delete(key); // a removal supersedes a replacement still decoding
+  pendingPhotos++;
+  refreshGenerate();
+  try {
+    await updateDraft(current.id, { images: { [month]: null } });
+    if (cal?.id !== current.id) return;
+    delete cal.images[month];
+    replaceTile(month);
+    if (!preview.open) releaseUnusedPhotoUrls();
+  } catch (e) { toast(e.message, true); }
+  finally { pendingPhotos--; refreshGenerate(); }
 }
 
 /* ---------- saving ---------- */
 function setSaveState(text) { const el = $('#save-state'); if (el) el.textContent = text; }
 
-function queueSave(patch) {
-  Object.assign(pendingPatch, patch);
+async function queueSave(patch) {
+  const current = cal;
+  pendingSaves++;
+  let saved = false;
   setSaveState('Saving…');
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushSave, 500);
+  try {
+    await updateDraft(current.id, patch);
+    saved = true;
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    pendingSaves--;
+    if (cal === current) setSaveState(saved ? (pendingSaves ? 'Saving…' : 'Saved') : 'Not saved');
+  }
 }
 
-async function flushSave() {
-  clearTimeout(saveTimer);
-  if (!cal || !Object.keys(pendingPatch).length) return;
-  const patch = pendingPatch; pendingPatch = {};
-  try {
-    const updated = await (await api('PATCH', `/calendars/${cal.id}`, patch)).json();
-    cal.updatedAt = updated.updatedAt;
-    setSaveState('Saved');
-  } catch (e) { setSaveState('Not saved'); toast(e.message, true); }
+/* ---------- preview ---------- */
+const preview = $('#preview');
+const previewFrame = preview.querySelector('iframe');
+function resizePreview() {
+  if (!preview.open || !previewFrame.contentDocument) return;
+  const zoom = Math.min(1, Math.max(0.1, (previewFrame.clientWidth - 38) / (PAGE_WIDTH_IN * 96)));
+  previewFrame.contentDocument.documentElement?.style.setProperty('--preview-zoom', zoom);
+}
+previewFrame.addEventListener('load', resizePreview);
+new ResizeObserver(resizePreview).observe(previewFrame);
+preview.addEventListener('close', () => {
+  if (preview.open) return;
+  previewFrame.removeAttribute('srcdoc');
+  releaseUnusedPhotoUrls();
+});
+
+function openPreview() {
+  const format = catalog.formats.find((f) => f.id === cal.formatId);
+  if (!format) return toast('This calendar format is unavailable.', true);
+  previewFrame.srcdoc = renderCalendarHtml(cal, format, {
+    imageHref: (month) => photoUrl(cal.images[month]),
+    fontSrc: (file) => new URL(`./fonts/${encodeURIComponent(file)}`, document.baseURI).href,
+    preview: true,
+  });
+  preview.showModal();
 }
 
 /* ---------- generate ---------- */
 async function generate() {
-  if (generating) return;
-  generating = true; refreshGenerate();
+  if (generating || pendingPhotos) return;
+  const { name, year, formatId, holidays, margin, images } = cal;
+  const form = new FormData();
+  const photos = {};
+  for (const [month, image] of Object.entries(images)) {
+    const { fit, panX, panY, original } = image;
+    photos[month] = { fit, panX, panY };
+    form.set(`month${month}`, original);
+  }
+  form.set('settings', JSON.stringify({ name, year, formatId, holidays, margin, photos }));
+  generating = true;
+  refreshGenerate();
   try {
-    await flushSave();
-    const res = await api('POST', `/calendars/${cal.id}/generate`);
+    const res = await api('generate', { method: 'POST', body: form });
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `calendar-${cal.year}.pdf`;
-    const a = h('a', { href: URL.createObjectURL(blob), download: name });
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+    const fallback = /(?:^|;)\s*filename=(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+    const filename = utf8 ? decodeURIComponent(utf8) : (fallback?.[1] ?? fallback?.[2]?.trim());
+    const a = h('a', { href: URL.createObjectURL(blob), download: filename ?? `calendar-${year}.pdf` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    const missing = Object.values(cal.images).filter((i) => !i).length;
+    const missing = 12 - Object.keys(photos).length;
     toast(missing ? `PDF ready. ${missing} month${missing > 1 ? 's have' : ' has'} no photo yet.` : 'PDF ready.');
   } catch (e) { toast(e.message, true); }
-  generating = false; refreshGenerate();
+  finally { generating = false; refreshGenerate(); }
 }
 
 function refreshGenerate() {
-  document.querySelectorAll('.gen').forEach((b) => { b.disabled = generating; b.textContent = generating ? 'GENERATING…' : 'GENERATE'; });
+  document.querySelectorAll('.gen').forEach((b) => {
+    b.disabled = generating || pendingPhotos > 0;
+    b.textContent = generating ? 'GENERATING…' : 'GENERATE';
+  });
 }
 
 /* ---------- boot ---------- */
 async function route() {
+  const version = ++routeVersion;
+  for (const d of [preview, $('#adjust')]) if (d.open) d.close();
+  cal = null;
+  releaseUnusedPhotoUrls();
+  $('#topbar-actions').replaceChildren();
+  app.replaceChildren();
   const m = /^#\/c\/([0-9a-f-]{36})$/.exec(location.hash);
-  try { m ? await showEditor(m[1]) : await showLibrary(); } catch (e) { toast(e.message, true); }
+  try { m ? await showEditor(m[1], version) : await showLibrary(version); } catch (e) { toast(e.message, true); }
 }
 
 async function boot() {
   try {
-    const [defaults, formats, holidaySets] = await Promise.all(['/defaults', '/formats', '/holiday-sets'].map(async (u) => (await api('GET', u)).json()));
-    meta = { defaults, formats, holidaySets };
-  } catch (e) { app.textContent = `Could not reach the server: ${e.message}`; return; }
+    catalog = await (await api('catalog')).json();
+    try { localStorage.setItem(catalogKey, JSON.stringify(catalog)); } catch { /* storage may be restricted */ }
+  } catch (e) {
+    try { catalog = JSON.parse(localStorage.getItem(catalogKey)); } catch { /* no usable saved catalog */ }
+    if (!catalog) { app.textContent = `Could not load the calendar formats: ${e.message}`; return; }
+  }
   window.addEventListener('hashchange', route);
-  // Do not lose an edit made in the last half second before the tab closes.
-  window.addEventListener('pagehide', () => {
-    if (cal && Object.keys(pendingPatch).length) {
-      fetch(`/api/calendars/${cal.id}`, { method: 'PATCH', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(pendingPatch) });
-    }
-  });
   route();
 }
 boot();

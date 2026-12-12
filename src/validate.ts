@@ -1,9 +1,35 @@
 import { MAX_YEAR, MIN_YEAR } from './config.js';
 import { badRequest } from './errors.js';
 import { getFormat } from './formats.js';
-import { HOLIDAY_SET_IDS } from './holidays.js';
-import { IMAGE_FITS } from './layout.js';
-import type { ImagePlacementPatch, Settings } from './storage.js';
+import { HOLIDAY_SET_IDS } from '../public/shared/holidays.js';
+import { IMAGE_FITS } from '../public/shared/layout.js';
+import type { Calendar, ImageRef } from './types.js';
+
+type Settings = Pick<Calendar, 'name' | 'year' | 'formatId' | 'holidays' | 'margin'>;
+type ImagePlacementPatch = Partial<Pick<ImageRef, 'fit' | 'panX' | 'panY'>>;
+
+export function parseRenderSettings(fields: Record<string, unknown> | undefined) {
+  if (!fields || Object.keys(fields).length !== 1 || typeof fields.settings !== 'string') {
+    throw badRequest('Send the calendar settings as JSON in a field named "settings".');
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(fields.settings);
+  } catch {
+    throw badRequest('Calendar settings are not valid JSON.');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw badRequest('Settings must be a JSON object.');
+  const { photos, ...settings } = input as Record<string, unknown>;
+  const placements: Record<string, ImagePlacementPatch> = {};
+  if (photos !== undefined) {
+    if (!photos || typeof photos !== 'object' || Array.isArray(photos)) throw badRequest('photos must be a JSON object keyed by month.');
+    for (const [month, placement] of Object.entries(photos)) {
+      if (!/^(?:[1-9]|1[0-2])$/.test(month)) throw badRequest('Photo months must be integers from 1 to 12.');
+      placements[month] = parsePlacement(placement);
+    }
+  }
+  return { settings: parseSettings(settings), placements };
+}
 
 /** Validates the editable settings of a calendar. Unknown fields are rejected so typos do not pass silently. */
 export function parseSettings(body: unknown): Partial<Settings> {
@@ -23,7 +49,7 @@ export function parseSettings(body: unknown): Partial<Settings> {
     out.year = b.year as number;
   }
   if ('formatId' in b) {
-    if (typeof b.formatId !== 'string' || !getFormat(b.formatId)) throw badRequest('formatId is not a known format. See GET /api/formats.');
+    if (typeof b.formatId !== 'string' || !getFormat(b.formatId)) throw badRequest('formatId is not a known format. See GET /api/catalog.');
     out.formatId = b.formatId;
   }
   if ('holidays' in b) {
@@ -37,12 +63,6 @@ export function parseSettings(body: unknown): Partial<Settings> {
     out.margin = b.margin;
   }
   return out;
-}
-
-export function parseMonth(value: string): number {
-  const m = Number(value);
-  if (!Number.isInteger(m) || m < 1 || m > 12) throw badRequest('month must be an integer from 1 to 12.');
-  return m;
 }
 
 /** Validates how a picture is placed on its page. */

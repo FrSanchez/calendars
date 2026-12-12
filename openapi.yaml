@@ -1,91 +1,117 @@
 openapi: 3.0.3
 info:
   title: Calendar Builder API
-  version: 0.1.0
-  description: |
-    Build printable 11 x 8.5 in photo calendars. Create a calendar, set its format and year, upload up to
-    12 pictures (one per month) and call generate to receive the PDF. Errors are JSON:
-    `{"error": {"code": "bad_request", "message": "..."}}`.
-servers: [{ url: http://localhost:3000/api }]
+  version: 0.2.0
+  description: Render printable 11 x 8.5 in photo calendars. Each PDF request is self-contained.
+servers:
+  - url: 'http://localhost:3000/api'
 paths:
-  /health: { get: { summary: Liveness check, responses: { '200': { description: '{"status":"ok"}' } } } }
-  /defaults:
+  /health:
     get:
-      summary: Default year (current year, next year in December), year limits, upload limit, page size and standard margin
+      summary: Liveness check
       responses: { '200': { description: OK } }
-  /formats:
-    get: { summary: List pre-configured calendar formats, responses: { '200': { description: Array of Format } } }
-  /formats/{id}:
+  /catalog:
     get:
-      summary: One format
-      parameters: [{ $ref: '#/components/parameters/formatId' }]
-      responses: { '200': { description: Format }, '404': { description: Unknown format } }
-  /holiday-sets:
-    get: { summary: Holiday sets that can be switched on, responses: { '200': { description: 'Array of {id, name}' } } }
-  /calendars:
-    get: { summary: List saved calendars, newest first, responses: { '200': { description: Array of CalendarSummary } } }
+      summary: Available print formats and the default format ID
+      responses:
+        '200':
+          description: Format definitions used by the browser preview and PDF renderer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [formats, defaultFormatId]
+                properties:
+                  formats:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  defaultFormatId: { type: string }
+  /generate:
     post:
-      summary: Create a calendar (all fields optional)
-      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
-      responses: { '201': { description: Calendar }, '400': { description: Validation error } }
-  /calendars/{id}:
-    parameters: [{ $ref: '#/components/parameters/calendarId' }]
-    get: { summary: Get a calendar, responses: { '200': { description: Calendar }, '404': { description: Not found } } }
-    patch:
-      summary: Change name, year, format, holidays or margin at any time
-      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
-      responses: { '200': { description: Calendar }, '400': { description: Validation error } }
-    delete: { summary: Delete the calendar and its pictures, responses: { '204': { description: Deleted } } }
-  /calendars/{id}/images/{month}:
-    parameters: [{ $ref: '#/components/parameters/calendarId' }, { $ref: '#/components/parameters/month' }]
-    put:
-      summary: Upload or replace the picture of a month (JPEG or PNG, up to 25 MB, downscaled to 300 DPI at page size)
+      summary: Render the cover, twelve picture and month pairs, and a final blank page
+      description: |
+        The settings part is a JSON string. Each optional month1 through month12 part is a JPEG or
+        PNG file up to 25 MiB, validated by content and downscaled to 300 DPI. Use settings.photos
+        to specify placement for uploaded months by number. Missing photos print as blank pages.
+        Render files are scoped to the request and removed afterward.
       requestBody:
+        required: true
         content:
           multipart/form-data:
-            schema: { type: object, required: [image], properties: { image: { type: string, format: binary } } }
-      responses: { '200': { description: Calendar }, '400': { description: Not a JPEG/PNG }, '413': { description: Larger than 25 MB } }
-    get:
-      summary: The stored picture. Add ?w=<50..3300> for a JPEG thumbnail of that width.
-      responses: { '200': { description: Image }, '404': { description: No picture for that month } }
-    patch:
-      summary: Choose how the picture is sized and which part shows (a new upload resets these)
-      description: |
-        `fit`: `contain` (whole picture, borders where needed), `width` (as wide as the page, cropped if taller) or
-        `height` (as tall as the page, cropped if wider). `panX`/`panY` (0 to 1, default 0.5) pick the visible part
-        on the axis where the picture is cropped: 0 = left/top edge, 1 = right/bottom edge. Aspect ratio is always kept.
-      requestBody:
-        content:
-          application/json:
             schema:
-              type: object
-              additionalProperties: false
-              minProperties: 1
-              properties:
-                fit: { type: string, enum: [contain, width, height] }
-                panX: { type: number, minimum: 0, maximum: 1 }
-                panY: { type: number, minimum: 0, maximum: 1 }
-      responses: { '200': { description: Calendar }, '400': { description: Validation error }, '404': { description: No picture for that month } }
-    delete: { summary: Remove the picture, responses: { '200': { description: Calendar } } }
-  /calendars/{id}/preview.html:
-    get: { summary: The intermediate HTML used for the PDF, for previewing in a browser, parameters: [{ $ref: '#/components/parameters/calendarId' }], responses: { '200': { description: HTML } } }
-  /calendars/{id}/generate:
-    post:
-      summary: Produce the PDF (26 pages - cover, 12 x picture + month, blank)
-      parameters: [{ $ref: '#/components/parameters/calendarId' }]
-      responses: { '200': { description: PDF, content: { application/pdf: { schema: { type: string, format: binary } } } } }
+              allOf:
+                - type: object
+                  required: [settings]
+                  properties:
+                    settings:
+                      type: string
+                      example: '{"name":"Family","year":2027,"formatId":"modern","photos":{"1":{"fit":"width","panY":1}}}'
+                - $ref: '#/components/schemas/MonthFiles'
+      responses:
+        '200':
+          description: PDF attachment with 26 pages
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413':
+          description: Photo or settings part is too large
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 components:
-  parameters:
-    formatId: { name: id, in: path, required: true, schema: { type: string, example: classic } }
-    calendarId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-    month: { name: month, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 12 } }
+  responses:
+    BadRequest:
+      description: Invalid settings, file parts, or image content
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
     Settings:
+      description: JSON encoded in the multipart settings field. All properties are optional.
       type: object
       additionalProperties: false
       properties:
-        name: { type: string, maxLength: 100 }
+        name: { type: string, minLength: 1, maxLength: 100 }
         year: { type: integer, minimum: 1900, maximum: 2200 }
-        formatId: { type: string, example: classic }
+        formatId: { type: string, example: classic, description: An ID from GET /catalog }
         holidays: { type: array, items: { type: string, enum: [us-federal, catholic-obligation] } }
-        margin: { type: string, enum: [standard, none], description: 'standard = 0.25 in' }
+        margin: { type: string, enum: [standard, none], default: standard }
+        photos:
+          type: object
+          maxProperties: 12
+          description: Placement keyed by month (1–12). Each key must have a corresponding file part.
+          additionalProperties:
+            type: object
+            minProperties: 1
+            additionalProperties: false
+            properties:
+              fit: { type: string, enum: [contain, width, height], default: contain }
+              panX: { type: number, minimum: 0, maximum: 1, default: 0.5 }
+              panY: { type: number, minimum: 0, maximum: 1, default: 0.5 }
+    Photo: { type: string, format: binary }
+    MonthFiles:
+      type: object
+      properties:
+        month1: { $ref: '#/components/schemas/Photo' }
+        month2: { $ref: '#/components/schemas/Photo' }
+        month3: { $ref: '#/components/schemas/Photo' }
+        month4: { $ref: '#/components/schemas/Photo' }
+        month5: { $ref: '#/components/schemas/Photo' }
+        month6: { $ref: '#/components/schemas/Photo' }
+        month7: { $ref: '#/components/schemas/Photo' }
+        month8: { $ref: '#/components/schemas/Photo' }
+        month9: { $ref: '#/components/schemas/Photo' }
+        month10: { $ref: '#/components/schemas/Photo' }
+        month11: { $ref: '#/components/schemas/Photo' }
+        month12: { $ref: '#/components/schemas/Photo' }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
