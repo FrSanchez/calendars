@@ -135,7 +135,7 @@ async function showEditor(id, version) {
 }
 
 function generateButtons() {
-  return h('button', { class: 'btn primary gen', onclick: generate, disabled: generating || pendingPhotos > 0 }, generating ? 'GENERATING…' : 'GENERATE');
+  return h('button', { class: 'btn primary gen', onclick: generate, disabled: generating || pendingPhotos > 0 }, generating ? 'Generating…' : 'Generate');
 }
 
 function renderEditor() {
@@ -476,7 +476,7 @@ async function generate() {
 function refreshGenerate() {
   document.querySelectorAll('.gen').forEach((b) => {
     b.disabled = generating || pendingPhotos > 0;
-    b.textContent = generating ? 'GENERATING…' : 'GENERATE';
+    b.textContent = generating ? 'Generating…' : 'Generate';
   });
 }
 

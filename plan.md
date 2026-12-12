@@ -35,7 +35,7 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] Library: previous calendars, modify, delete (confirm), new
 - [x] Editor: name, year (stepper, field, slider), format, margins, holidays
 - [x] 12 picture slots: choose, drag and drop, replace, remove, thumbnails
-- [x] GENERATE at top and bottom, downloads the PDF
+- [x] Generate at top and bottom, downloads the PDF
 - [x] Autosave of every change
 
 ### Phase 5: Quality
@@ -64,6 +64,16 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] Preview the complete calendar in the browser with a diagonal PREVIEW watermark on each month page.
 - [x] Send the settings, fit and pan, and optional photos in one request on Generate. Keep the API independently deployable.
 - [ ] Migrate the backend to AWS Lambda and choose a transport for full-size inputs and outputs.
+
+### Follow-up 3: Threads-inspired frontend
+- [x] Apply the monochrome, system-font visual language from `DESIGN-threads.md` across the library and editor
+- [x] Replace cards and green accents with hairline-separated surfaces, black primary actions and blue text links
+- [x] Verify the library and editor at 375, 768, 1280 and 1920px widths
+
+### Follow-up 4: Airtable-inspired frontend
+- [x] Add Airtable design tokens and adapt them to the calendar library and editor
+- [x] Use dark-ink primary actions, blue links, editorial system typography, record cards and a coral empty state
+- [x] Verify the library and editor at 375, 768, 1280 and 1920px widths
 
 ## Ideas for future development
 - Zoom beyond the page-fit sizes (free scale) and per-picture rotation

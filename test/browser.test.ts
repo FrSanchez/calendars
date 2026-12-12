@@ -95,7 +95,7 @@ test('separate frontend keeps photos local until Generate and watermarks every m
   const posted = page.waitForRequest(`${apiOrigin}/api/generate`);
   const response = page.waitForResponse(`${apiOrigin}/api/generate`);
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'GENERATE', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Generate', exact: true }).first().click();
   const request = await posted;
   const body = request.postDataBuffer()?.toString('latin1') ?? '';
   assert.match(body, /name="month1"; filename="replacement.jpg"/);

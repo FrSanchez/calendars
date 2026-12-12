@@ -14,7 +14,7 @@ Production style uses `npm run build && npm start`. Run `npm run typecheck && np
 
 Open a draft, choose the year, format, margins and holidays, and add up to twelve photos, one per month. The browser saves
 the draft, original photos and fit settings in IndexedDB. **Preview pages** opens the full calendar with a diagonal
-**PREVIEW** watermark on each month grid. **GENERATE** sends the settings and selected photos together and downloads
+**PREVIEW** watermark on each month grid. **Generate** sends the settings and selected photos together and downloads
 the print-ready PDF. Drafts belong to the browser profile and frontend origin. They survive reloads and server restarts.
 
 To bring over a draft from the previous version, choose **Import saved calendars** and select the old `data/calendars`
@@ -102,6 +102,7 @@ to retain successful intermediate HTML and processed photos locally for inspecti
 
 ## Decisions
 
+- The frontend adapts the Airtable design analysis from getdesign.md for a working calendar tool: a white canvas, dark-ink actions, blue links, editorial system typography, and one coral empty-state callout. The marketing-page layout and unavailable Haas typefaces are intentionally not copied.
 - HTML/CSS and Playwright produce the PDF. The browser uses the same templates with local photo URLs and preview watermark styling.
 - IndexedDB keeps drafts and photos with the frontend. One multipart request carries the photos, placement and style for each PDF render. This keeps render jobs independent.
 - Optional artifact retention preserves the intermediate HTML and processed photos for local inspection.
