@@ -113,14 +113,18 @@ export default $config({
       },
     });
 
+    const logLevel = process.env.LOG_LEVEL ?? ($app.stage === 'production' ? 'info' : 'debug');
+
     api.route('GET /api/health', {
       handler: 'src/lambda/catalog.health',
+      environment: { LOG_LEVEL: logLevel },
       memory: '128 MB',
       timeout: '5 seconds',
     });
 
     api.route('GET /api/catalog', {
       handler: 'src/lambda/catalog.catalog',
+      environment: { LOG_LEVEL: logLevel },
       copyFiles: [{ from: 'formats', to: 'formats' }],
       memory: '128 MB',
       timeout: '5 seconds',
@@ -133,6 +137,7 @@ export default $config({
         link: [bucket],
         environment: {
           BUCKET_NAME: bucket.name,
+          LOG_LEVEL: logLevel,
         },
         memory: '256 MB',
         timeout: '15 seconds',
@@ -153,6 +158,7 @@ export default $config({
         link: [bucket],
         environment: {
           BUCKET_NAME: bucket.name,
+          LOG_LEVEL: logLevel,
         },
         copyFiles: [
           { from: 'formats', to: 'formats' },
@@ -170,18 +176,23 @@ export default $config({
       },
     );
 
-    new aws.s3.BucketObjectv2('SiteConfig', {
-      bucket: site.nodes.assets!.name,
-      key: 'config.json',
-      contentType: 'application/json',
-      cacheControl: 'no-cache, no-store, must-revalidate',
-      content: $jsonStringify({
-        apiUrl: $interpolate`${api.url}/api`,
-        cognitoDomain,
-        cognitoClientId: userPoolClient.id,
-        redirectUri: callbackUrl,
-      }),
-    });
+    new aws.s3.BucketObjectv2(
+      'SiteConfig',
+      {
+        bucket: site.nodes.assets!.name,
+        key: 'config.json',
+        contentType: 'application/json',
+        cacheControl: 'no-cache, no-store, must-revalidate',
+        metadata: { built_at: new Date().toISOString() },
+        content: $jsonStringify({
+          apiUrl: $interpolate`${api.url}/api`,
+          cognitoDomain,
+          cognitoClientId: userPoolClient.id,
+          redirectUri: callbackUrl,
+        }),
+      },
+      { dependsOn: [site] },
+    );
 
     return {
       siteUrl: site.url,

@@ -5,6 +5,7 @@ import { isoDate, monthGrid } from '../../public/shared/calendarMath.js';
 import { holidaysFor } from '../../public/shared/holidays.js';
 import { placePicture } from '../../public/shared/layout.js';
 import { getLocale } from '../../public/shared/locale.js';
+import { log } from '../log.js';
 import type { CalendarFormat, Holiday, ImageFit, MarginMode } from '../types.js';
 
 /**
@@ -377,11 +378,16 @@ function drawHolidays(cv: Canvas, list: Holiday[], obligationLabel: string, f: C
 /* ---------- entry point ---------- */
 
 export async function drawPdf(input: DrawPdfInput): Promise<Uint8Array> {
+  const startedAt = Date.now();
+  const photoCount = Object.values(input.photos).filter(Boolean).length;
+  log.debug('pdf.start', { year: input.year, formatId: input.format.id, margin: input.margin, photoCount });
+
   const doc = await PDFDocument.create();
   doc.setTitle(`${input.name} ${input.year}`);
   doc.setProducer('Calendar Builder');
   doc.setCreator('Calendar Builder');
   const fonts = await FontSet.load(doc, input.format, input.loadFont);
+  log.debug('pdf.fonts_loaded', { formatId: input.format.id, bundledFiles: input.format.font.files?.length ?? 0 });
   const box = contentBox(input.margin === 'none' ? 0 : STANDARD_MARGIN_IN);
 
   const newPage = () => {
@@ -391,6 +397,7 @@ export async function drawPdf(input: DrawPdfInput): Promise<Uint8Array> {
 
   // Cover
   drawCover(newPage().cv, input, box);
+  log.debug('pdf.cover_drawn', { year: input.year });
 
   for (let m = 1; m <= 12; m++) {
     const photo = input.photos[String(m)];
@@ -400,10 +407,20 @@ export async function drawPdf(input: DrawPdfInput): Promise<Uint8Array> {
       const isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
       const image = isPng ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
       drawPicture(cv, image, photo, box, page);
+      log.debug('pdf.picture_drawn', {
+        month: m,
+        kind: isPng ? 'png' : 'jpg',
+        width: image.width,
+        height: image.height,
+        fit: photo.fit ?? 'contain',
+      });
     }
     drawMonth(newPage().cv, input, box, m);
+    log.debug('pdf.month_drawn', { month: m });
   }
 
   newPage(); // blank last page
-  return doc.save();
+  const out = await doc.save();
+  log.debug('pdf.saved', { pages: doc.getPageCount(), bytes: out.byteLength, durationMs: Date.now() - startedAt });
+  return out;
 }

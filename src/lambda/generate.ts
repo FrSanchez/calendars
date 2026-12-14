@@ -6,6 +6,7 @@ import { defaultYear } from '../../public/shared/calendarMath.js';
 import { MAX_UPLOAD_BYTES } from '../config.js';
 import { ApiError, badRequest } from '../errors.js';
 import { defaultFormatId, getFormat } from '../formats.js';
+import { log } from '../log.js';
 import { drawPdf, type PdfPhoto } from '../pdf/drawPdf.js';
 import { loadFontFromDisk } from '../pdf/nodeFonts.js';
 import type { ImageFit } from '../types.js';
@@ -112,6 +113,7 @@ export function createGenerateHandler(deps: GenerateDeps) {
   const loadFont = deps.loadFont ?? loadFontFromDisk;
 
   return async (event: APIGatewayProxyEventV2WithJWTAuthorizer): Promise<APIGatewayProxyStructuredResultV2> => {
+    const startedAt = Date.now();
     try {
       const { sub } = requireApprovedUser(event);
       const { settings, photoEntries } = parseGenerateBody(event, sub);
@@ -123,6 +125,9 @@ export function createGenerateHandler(deps: GenerateDeps) {
       const name = settings.name ?? `My ${year} calendar`;
       const holidays = settings.holidays ?? [...format.defaultHolidays];
       const margin = settings.margin ?? 'standard';
+      const photoCount = Object.keys(photoEntries).length;
+
+      log.info('generate.start', { sub, year, formatId: format.id, margin, photoCount });
 
       const pdfPhotos: Record<string, PdfPhoto> = {};
       await Promise.all(
@@ -137,6 +142,7 @@ export function createGenerateHandler(deps: GenerateDeps) {
           if (!isValidImageBytes(bytes)) {
             throw badRequest(`Photo for month ${month} is not a valid JPEG or PNG image.`);
           }
+          log.debug('generate.photo_fetched', { month, key: entry.key, bytes: bytes.byteLength });
           pdfPhotos[month] = {
             bytes,
             fit: entry.fit ?? 'contain',
@@ -166,6 +172,7 @@ export function createGenerateHandler(deps: GenerateDeps) {
         body: pdfBytes,
         filename,
       });
+      log.debug('generate.pdf_uploaded', { pdfKey, bytes: pdfBytes.byteLength });
 
       const url = await deps.getSignedDownloadUrl({
         bucket,
@@ -173,6 +180,7 @@ export function createGenerateHandler(deps: GenerateDeps) {
         filename,
       });
 
+      log.info('generate.done', { sub, pdfKey, bytes: pdfBytes.byteLength, durationMs: Date.now() - startedAt });
       return jsonResponse(200, { url, filename });
     } catch (err) {
       return errorResponse(err, 'The PDF could not be generated.');

@@ -73,7 +73,10 @@ test('parseGroupsClaim handles arrays, JSON strings, and API Gateway bracketed s
 test('uploads handler enforces authentication and approved group', async () => {
   const handler = createUploadsHandler({
     bucketName: () => 'test-bucket',
-    createPost: async ({ key }) => ({ url: 'https://s3.example.com', fields: { key } }),
+    createPutUrl: async ({ key, contentType }) => ({
+      url: `https://s3.example.com/${key}`,
+      headers: { 'Content-Type': contentType },
+    }),
   });
 
   const unauth = parseRes(await handler(makeEvent({ months: { '1': 'image/jpeg' } }, {})));
@@ -101,15 +104,24 @@ test('uploads handler enforces authentication and approved group', async () => {
 test('uploads handler validates months, content types, and unknown fields', async () => {
   const handler = createUploadsHandler({
     bucketName: () => 'test-bucket',
-    createPost: async ({ key }) => ({ url: 'https://s3.example.com', fields: { key } }),
+    createPutUrl: async ({ key, contentType }) => ({
+      url: `https://s3.example.com/${key}`,
+      headers: { 'Content-Type': contentType },
+    }),
   });
 
   assert.equal(parseRes(await handler(makeEvent({ months: {} }))).status, 400);
   assert.equal(parseRes(await handler(makeEvent({ months: { '13': 'image/jpeg' } }))).status, 400);
   assert.equal(parseRes(await handler(makeEvent({ months: { '1': 'image/gif' } }))).status, 400);
   assert.equal(parseRes(await handler(makeEvent({ months: { '1': 'image/jpeg' }, extra: true }))).status, 400);
+  assert.equal(
+    parseRes(await handler(makeEvent({ months: { '1': { contentType: 'image/jpeg', size: 30 * 1024 * 1024 } } }))).status,
+    413,
+  );
 
-  const ok = parseRes(await handler(makeEvent({ months: { '1': 'image/jpeg', '12': 'image/png' } })));
+  const ok = parseRes(
+    await handler(makeEvent({ months: { '1': { contentType: 'image/jpeg', size: 1024 }, '12': 'image/png' } })),
+  );
   assert.equal(ok.status, 200);
   assert.match(ok.json.uploads['1'].key, /^uploads\/user-123\/[^/]+\/month1\.jpg$/);
   assert.match(ok.json.uploads['12'].key, /^uploads\/user-123\/[^/]+\/month12\.png$/);

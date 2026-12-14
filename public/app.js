@@ -494,7 +494,7 @@ async function generateCloud(token) {
 
   for (const [month, image] of entries) {
     prepared[month] = await preparePhotoForUpload(image.original);
-    months[month] = 'image/jpeg';
+    months[month] = { contentType: 'image/jpeg', size: prepared[month].size };
   }
 
   const photos = {};
@@ -506,17 +506,22 @@ async function generateCloud(token) {
     }, token);
     const { uploads } = await upRes.json();
 
-    await Promise.all(
-      entries.map(async ([month, image]) => {
+    // Upload up to 3 photos at a time so we don't saturate the connection
+    const queue = [...entries];
+    async function uploadNext() {
+      while (queue.length) {
+        const [month, image] = queue.shift();
         const slot = uploads[month];
-        const s3Form = new FormData();
-        for (const [k, v] of Object.entries(slot.fields)) s3Form.append(k, v);
-        s3Form.append('file', prepared[month], `month${month}.jpg`);
-        const s3Res = await fetch(slot.url, { method: 'POST', body: s3Form });
+        const s3Res = await fetch(slot.url, {
+          method: 'PUT',
+          headers: slot.headers,
+          body: prepared[month],
+        });
         if (!s3Res.ok) throw new Error(`Could not upload photo for ${MONTHS[Number(month) - 1]}.`);
         photos[month] = { key: slot.key, fit: image.fit, panX: image.panX, panY: image.panY };
-      }),
-    );
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, uploadNext));
   }
 
   const genRes = await authApi('generate', {

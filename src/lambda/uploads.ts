@@ -1,31 +1,40 @@
 import crypto from 'node:crypto';
-import { S3Client } from '@aws-sdk/client-s3';
-import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { MAX_UPLOAD_BYTES } from '../config.js';
 import { ApiError, badRequest } from '../errors.js';
+import { log } from '../log.js';
 import { errorResponse, jsonResponse, requireApprovedUser } from './auth.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png']);
 
-export interface PresignedPostResult {
+export interface UploadSlotRequest {
+  contentType: 'image/jpeg' | 'image/png';
+  size?: number;
+}
+
+export interface PresignedUploadResult {
   url: string;
-  fields: Record<string, string>;
+  headers: Record<string, string>;
 }
 
 export interface UploadsDeps {
   bucketName: () => string;
-  createPost: (params: {
+  createPutUrl: (params: {
     bucket: string;
     key: string;
     contentType: string;
-    maxBytes: number;
-  }) => Promise<PresignedPostResult>;
+    contentLength?: number;
+  }) => Promise<PresignedUploadResult>;
   maxUploadBytes?: number;
 }
 
-function parseUploadsBody(event: APIGatewayProxyEventV2WithJWTAuthorizer): Record<string, 'image/jpeg' | 'image/png'> {
+function parseUploadsBody(
+  event: APIGatewayProxyEventV2WithJWTAuthorizer,
+  maxBytes: number,
+): Record<string, UploadSlotRequest> {
   if (!event.body) throw badRequest('Send a JSON body with a "months" map.');
   const raw = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body;
   if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
@@ -55,15 +64,36 @@ function parseUploadsBody(event: APIGatewayProxyEventV2WithJWTAuthorizer): Recor
   if (entries.length > 12) {
     throw badRequest('At most 12 upload slots may be requested.');
   }
-  const out: Record<string, 'image/jpeg' | 'image/png'> = {};
-  for (const [month, contentType] of entries) {
+  const out: Record<string, UploadSlotRequest> = {};
+  for (const [month, val] of entries) {
     if (!/^(?:[1-9]|1[0-2])$/.test(month)) {
       throw badRequest('Photo months must be integers from 1 to 12.');
     }
-    if (typeof contentType !== 'string' || !ALLOWED_TYPES.has(contentType)) {
-      throw badRequest('Only image/jpeg and image/png uploads are supported.');
+    if (typeof val === 'string') {
+      if (!ALLOWED_TYPES.has(val)) {
+        throw badRequest('Only image/jpeg and image/png uploads are supported.');
+      }
+      out[month] = { contentType: val as 'image/jpeg' | 'image/png' };
+    } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const ct = obj.contentType;
+      if (typeof ct !== 'string' || !ALLOWED_TYPES.has(ct)) {
+        throw badRequest('Only image/jpeg and image/png uploads are supported.');
+      }
+      let size: number | undefined;
+      if (obj.size !== undefined) {
+        if (typeof obj.size !== 'number' || !Number.isInteger(obj.size) || obj.size < 1) {
+          throw badRequest('Photo size must be a positive integer.');
+        }
+        if (obj.size > maxBytes) {
+          throw new ApiError(413, 'file_too_large', 'Each photo must be 25 MiB or smaller.');
+        }
+        size = obj.size;
+      }
+      out[month] = { contentType: ct as 'image/jpeg' | 'image/png', size };
+    } else {
+      throw badRequest('Each month entry must be a contentType string or { contentType, size }.');
     }
-    out[month] = contentType as 'image/jpeg' | 'image/png';
   }
   return out;
 }
@@ -73,22 +103,30 @@ export function createUploadsHandler(deps: UploadsDeps) {
   return async (event: APIGatewayProxyEventV2WithJWTAuthorizer): Promise<APIGatewayProxyStructuredResultV2> => {
     try {
       const { sub } = requireApprovedUser(event);
-      const months = parseUploadsBody(event);
+      const months = parseUploadsBody(event, maxBytes);
+      const monthCount = Object.keys(months).length;
+      log.info('uploads.start', { sub, monthCount });
       const bucket = deps.bucketName();
       if (!bucket) throw new Error('BUCKET_NAME is not configured.');
 
       const jobId = crypto.randomUUID();
-      const uploads: Record<string, { key: string; url: string; fields: Record<string, string> }> = {};
+      const uploads: Record<string, { key: string; url: string; headers: Record<string, string> }> = {};
 
       await Promise.all(
-        Object.entries(months).map(async ([month, contentType]) => {
-          const ext = contentType === 'image/png' ? 'png' : 'jpg';
+        Object.entries(months).map(async ([month, req]) => {
+          const ext = req.contentType === 'image/png' ? 'png' : 'jpg';
           const key = `uploads/${sub}/${jobId}/month${month}.${ext}`;
-          const post = await deps.createPost({ bucket, key, contentType, maxBytes });
-          uploads[month] = { key, url: post.url, fields: post.fields };
+          const put = await deps.createPutUrl({
+            bucket,
+            key,
+            contentType: req.contentType,
+            contentLength: req.size,
+          });
+          uploads[month] = { key, url: put.url, headers: put.headers };
         }),
       );
 
+      log.info('uploads.done', { sub, jobId, monthCount });
       return jsonResponse(200, { jobId, uploads });
     } catch (err) {
       return errorResponse(err, 'Could not prepare photo uploads.');
@@ -103,17 +141,17 @@ function getS3() {
 
 export const handler = createUploadsHandler({
   bucketName: () => process.env.BUCKET_NAME ?? '',
-  createPost: ({ bucket, key, contentType, maxBytes }) =>
-    createPresignedPost(getS3(), {
-      Bucket: bucket,
-      Key: key,
-      Conditions: [
-        ['content-length-range', 1, maxBytes],
-        ['eq', '$Content-Type', contentType],
-      ],
-      Fields: {
-        'Content-Type': contentType,
-      },
-      Expires: 300,
-    }),
+  createPutUrl: async ({ bucket, key, contentType, contentLength }) => {
+    const url = await getSignedUrl(
+      getS3(),
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        ContentType: contentType,
+        ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
+      }),
+      { expiresIn: 300 },
+    );
+    return { url, headers: { 'Content-Type': contentType } };
+  },
 });
