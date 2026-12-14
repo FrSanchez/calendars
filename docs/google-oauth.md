@@ -12,11 +12,11 @@ This guide walks through creating the Google OAuth 2.0 client and wiring it into
    - Application type: **Web application**
    - Name: `Calendar Builder Cognito`
    - **Authorized JavaScript origins**:
-     - `https://calendar-builder-beta.auth.us-east-1.amazoncognito.com` (for `production` stage)
-     - For another stage (e.g. `dev`), use `https://calendar-builder-beta-<stage>.auth.us-east-1.amazoncognito.com`
+     - `https://calendar-builder-beta.auth.us-east-2.amazoncognito.com` (for `production` stage)
+     - For another stage (e.g. `dev`), use `https://calendar-builder-beta-<stage>.auth.us-east-2.amazoncognito.com`
    - **Authorized redirect URIs**:
-     - `https://calendar-builder-beta.auth.us-east-1.amazoncognito.com/oauth2/idpresponse` (for `production` stage)
-     - For another stage (e.g. `dev`), use `https://calendar-builder-beta-<stage>.auth.us-east-1.amazoncognito.com/oauth2/idpresponse`
+     - `https://calendar-builder-beta.auth.us-east-2.amazoncognito.com/oauth2/idpresponse` (for `production` stage)
+     - For another stage (e.g. `dev`), use `https://calendar-builder-beta-<stage>.auth.us-east-2.amazoncognito.com/oauth2/idpresponse`
 4. Copy the **Client ID** and **Client secret**.
 
 ## 2. Set the SST secrets
@@ -40,7 +40,7 @@ aws cognito-idp admin-add-user-to-group \
   --user-pool-id <userPoolId> \
   --username <cognito-username> \
   --group-name approved \
-  --region us-east-1
+  --region us-east-2
 ```
 
 After being added, the user must **Sign out** and **Sign in** again so their ID token includes `cognito:groups: ["approved"]`.

@@ -9,7 +9,7 @@ export default $config({
       home: 'aws',
       providers: {
         aws: {
-          region: 'us-east-1',
+          region: 'us-east-2',
         },
       },
     };
@@ -134,7 +134,6 @@ export default $config({
         environment: {
           BUCKET_NAME: bucket.name,
         },
-        concurrency: { reserved: 5 },
         memory: '256 MB',
         timeout: '15 seconds',
       },
@@ -159,7 +158,6 @@ export default $config({
           { from: 'formats', to: 'formats' },
           { from: 'fonts', to: 'fonts' },
         ],
-        concurrency: { reserved: 5 },
         memory: '1024 MB',
         timeout: '30 seconds',
       },
