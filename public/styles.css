@@ -13,6 +13,7 @@ body{margin:0;background:var(--canvas);color:var(--body);font:var(--text-body-md
 button,input,select{font:inherit;color:inherit}
 
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px;padding:0 clamp(16px,4vw,48px);border-bottom:1px solid var(--hairline);background:var(--canvas);position:sticky;top:0;z-index:5}
+#topbar-actions{display:flex;align-items:center;gap:12px}
 .brand{font-size:20px;font-weight:500;line-height:1.5;color:var(--ink);text-decoration:none}
 main{max-width:1280px;margin:0 auto;padding:32px clamp(16px,4vw,48px) 48px}
 h1,h2{font-weight:400;margin:0;color:var(--ink)}

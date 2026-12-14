@@ -14,7 +14,7 @@ Production style uses `npm run build && npm start`. Run `npm run typecheck && np
 
 Open a draft, choose the year, format, margins and holidays, and add up to twelve photos, one per month. The browser saves
 the draft, original photos and fit settings in IndexedDB. **Preview pages** opens the full calendar with a diagonal
-**PREVIEW** watermark on each month grid. **Generate** sends the settings and selected photos together and downloads
+**PREVIEW** watermark on each month grid. **GENERATE** sends the settings and selected photos together and downloads
 the print-ready PDF. Drafts belong to the browser profile and frontend origin. They survive reloads and server restarts.
 
 To bring over a draft from the previous version, choose **Import saved calendars** and select the old `data/calendars`
@@ -100,9 +100,22 @@ an intermediate `calendar.html` and the processed photos in a unique work direct
 then removes the directory. Set `RENDER_TMP_DIR` to choose an existing scratch location or `RENDER_ARTIFACTS_DIR`
 to retain successful intermediate HTML and processed photos locally for inspection.
 
+### The pdf-lib renderer
+
+`src/pdf/drawPdf.ts` draws the same 26 pages straight into a PDF with pdf-lib, with no browser. It reuses the shared
+layout, calendar math, holiday rules, locale and picture placement, and the same format JSON and bundled fonts. It is what the
+AWS Lambda will run. A JPEG is embedded as is (no decoding), and a calendar with twelve full-size photos is drawn in
+about half a second. Chromium stays as the local reference: `npm run compare` renders sample calendars both ways into
+a folder so the pages can be compared. The two differ by about a pixel (text kerning, fractional column widths).
+Fonts must be static files; Modern uses `DMSans-Regular.ttf` and `DMSans-SemiBold.ttf`, generated from the variable font
+at weights 400 and 600 and optical size 14.
+
 ## Decisions
 
-- The frontend adapts the Airtable design analysis from getdesign.md for a working calendar tool: a white canvas, dark-ink actions, blue links, editorial system typography, and one coral empty-state callout. The marketing-page layout and unavailable Haas typefaces are intentionally not copied.
+- AWS hosting uses SST v3 (`sst.config.ts`) in the same repo: `StaticSite` (private S3 + CloudFront) for `public/` + `fonts/`, `ApiGatewayV2` HTTP API with a Cognito JWT authorizer, `CognitoUserPool` with Google federation (PKCE from the browser, ID token for API Gateway `aud` matching and `cognito:groups`), and `Bucket` with 1-day `uploads/` and 30-day `pdfs/` lifecycle expiration.
+- Access during beta is gated by a Cognito `approved` group (403 until added, then sign out/in to refresh claims).
+- Browser-side canvas downscaling (<= 3300 x 2550 px, EXIF rotation, white background flatten, JPEG) + S3 presigned POST uploads keep Lambda free of `sharp` and avoid API Gateway/Lambda 6 MB / 10 MB payload limits.
+- pdf-lib draws the PDF for serverless hosting (no browser to ship); HTML/CSS and Playwright remain for local use and as the visual reference.
 - HTML/CSS and Playwright produce the PDF. The browser uses the same templates with local photo URLs and preview watermark styling.
 - IndexedDB keeps drafts and photos with the frontend. One multipart request carries the photos, placement and style for each PDF render. This keeps render jobs independent.
 - Optional artifact retention preserves the intermediate HTML and processed photos for local inspection.
@@ -146,3 +159,5 @@ explicit and computed rather than left to CSS; then the per-picture fit and pan 
 
 **Build notes.** Implemented all phases in `plan.md`. Verified by unit tests, API tests, real PDF generation (26 pages,
 792 x 612 pt), visual inspection of rendered pages, and driving the UI with a browser. Not verified: physical printing.
+
+**Follow-up 2 & 3: AWS SST hosting, Cognito + Google auth, and S3 direct-transfer flow.** Added `sst.config.ts` (us-east-1, `calendar-builder-beta` Cognito domain, Google IdP with `GoogleClientId`/`GoogleClientSecret` SST secrets, `approved` group, HTTP API v2 with JWT authorizer, S3 bucket with 1-day/30-day lifecycle and CORS, `StaticSite` writing `config.json`), `src/lambda/` handlers (`catalog`, `uploads`, `generate` with `drawPdf`), browser PKCE auth (`public/auth.js`), browser canvas image prep (`public/imagePrep.js`), and `docs/google-oauth.md`. Shopify checkout/webhook entitlement is deferred until after beta. Not verified in sandbox: live `sst deploy` and live AWS Cognito/S3 calls.

@@ -1,0 +1,12 @@
+{
+  "name": "@calendar-builder/functions",
+  "version": "0.0.0",
+  "type": "module",
+  "dependencies": {
+    "@calendar-builder/core": "*",
+    "sst": "*"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8"
+  }
+}

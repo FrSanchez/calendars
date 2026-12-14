@@ -6,7 +6,10 @@
   "weekStart": 1,
   "font": {
     "family": "'DM Sans', Helvetica, Arial, sans-serif",
-    "files": [{ "file": "DMSans-Variable.ttf", "weight": "100 1000" }]
+    "files": [
+      { "file": "DMSans-Regular.ttf", "weight": "400" },
+      { "file": "DMSans-SemiBold.ttf", "weight": "600" }
+    ]
   },
   "fontSizesPt": { "cover": 48, "title": 34, "year": 34, "weekday": 11, "dayNumber": 16, "holiday": 7.5 },
   "grid": {

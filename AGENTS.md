@@ -32,16 +32,27 @@ src/types.ts        data shapes (CalendarFormat, Calendar, Holiday)
 src/config.ts       paths, page size, limits
 src/formats.ts      loads and validates formats/*.json
 src/images.ts       JPEG/PNG validation, EXIF rotate, downscale to page size at 300 DPI
-src/renderPdf.ts    HTML -> PDF with Playwright
+src/renderPdf.ts    HTML -> PDF with Playwright (local, and the reference for visual comparison)
+src/pdf/drawPdf.ts  the same calendar drawn directly with pdf-lib: no browser, runs in Lambda/Workers
+src/pdf/nodeFonts.ts reads bundled fonts from fonts/ for drawPdf
+scripts/compare-renderers.ts  renders the same calendars both ways for a visual diff (npm run compare)
 src/validate.ts     request validation   src/api.ts  REST routes   src/app.ts / server.ts
+src/lambda/         AWS Lambda handlers (auth, catalog, uploads, generate)
+sst.config.ts       SST v3 infrastructure (Cognito + Google, HTTP API + JWT, S3, StaticSite)
+scripts/build-site.mjs  copies public/ and fonts/ into dist-site/ for StaticSite
 formats/*.json      the pre-configured formats (one file = one format)
 fonts/              bundled OFL fonts, embedded in the PDF
-public/             the web UI and IndexedDB drafts
+public/             the web UI, IndexedDB drafts, Cognito PKCE auth, browser image prep
 public/shared/      browser/PDF templates, layout, dates, holidays, and locale
-test/               node:test suites (logic + API + real PDF generation)
+test/               node:test suites (logic + API + real PDF generation + Lambda)
 ```
 
 ## Rules of the road
+- **Two renderers, one design.** `public/shared/renderHtml.js` (Chromium) and `src/pdf/drawPdf.ts` (pdf-lib) draw the same
+  pages. A change to the look (spacing, sizes, fonts, holiday rules in the cells) must be made in both, then checked with
+  `npm run compare` and by looking at the pages. Layout, dates, holidays, locale and picture placement are shared code.
+- Fonts used by pdf-lib must be static files listed in `format.font.files` (a variable font embeds only its default
+  instance). Italic is simulated with a skew when a format has no italic file, like browsers do.
 - **Page order is fixed:** page 1 cover, then for each month a picture page followed by the month page, last page
   blank. 26 pages in total. The test asserts this; do not change it without the owner's say-so.
 - A new format is a new JSON file in `formats/` (validated by `validateFormat`). Do not hard-code look-and-feel in

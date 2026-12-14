@@ -1,4 +1,6 @@
+import { clearTokens, getSignedInUser, getValidIdToken, handleAuthCallback, loadCloudConfig, signOut, startLogin } from './auth.js';
 import { addDraft, deleteDraft, getDraft, listDrafts, updateDraft } from './drafts.js';
+import { preparePhotoForUpload } from './imagePrep.js';
 import { importDrafts } from './importDrafts.js';
 import { readPhoto } from './photos.js';
 import { defaultYear } from './shared/calendarMath.js';
@@ -10,8 +12,10 @@ const MONTHS = ['January','February','March','April','May','June','July','August
 const $ = (sel) => document.querySelector(sel);
 const app = $('#app');
 
-const apiBase = new URL($('meta[name="calendar-api"]').content.replace(/\/$/, '') + '/', document.baseURI);
-const catalogKey = `calendar-builder:catalog:${apiBase.href}`;
+let cloudConfig = null;
+let apiBase = new URL($('meta[name="calendar-api"]').content.replace(/\/$/, '') + '/', document.baseURI);
+let catalogKey = `calendar-builder:catalog:${apiBase.href}`;
+let pendingGenerateId = null;
 const previewUrls = new Map();
 const photoEdits = new Map();
 let catalog;
@@ -43,6 +47,38 @@ async function api(route, options) {
     throw new Error(msg);
   }
   return res;
+}
+
+async function authApi(route, options, token) {
+  const headers = new Headers(options?.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  const res = await fetch(new URL(route, apiBase), { ...options, headers });
+  if (res.status === 401) {
+    clearTokens();
+    renderTopbar();
+    throw new Error('Your session expired. Click Generate to sign in again.');
+  }
+  if (res.status === 403) {
+    throw new Error('Your account is waiting for approval. If you were just approved, sign out and sign in again.');
+  }
+  if (!res.ok) {
+    let msg = `Request failed (${res.status}).`;
+    try { msg = (await res.json()).error.message; } catch { /* not JSON */ }
+    throw new Error(msg);
+  }
+  return res;
+}
+
+function renderTopbar() {
+  const actions = [];
+  if (cloudConfig) {
+    const user = getSignedInUser();
+    if (user) {
+      actions.push(h('button', { class: 'btn small', onclick: () => signOut(cloudConfig), title: user.email }, 'Sign out'));
+    }
+  }
+  if (cal) actions.push(generateButtons());
+  $('#topbar-actions').replaceChildren(...actions);
 }
 
 let toastTimer;
@@ -178,7 +214,7 @@ function renderEditor() {
     cal.name = v; queueSave({ name: v });
   } });
 
-  $('#topbar-actions').replaceChildren(generateButtons());
+  renderTopbar();
   app.replaceChildren(
     h('div', { class: 'ed-head' }, h('a', { class: 'back', href: '#/' }, '← Your calendars'), nameInput),
     h('section', { class: 'settings', 'aria-label': 'Calendar settings' },
@@ -444,8 +480,75 @@ function openPreview() {
 }
 
 /* ---------- generate ---------- */
+function triggerPdfDownload(blob, filename) {
+  const a = h('a', { href: URL.createObjectURL(blob), download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function generateCloud(token) {
+  const { name, year, formatId, holidays, margin, images } = cal;
+  const entries = Object.entries(images);
+  const prepared = {};
+  const months = {};
+
+  for (const [month, image] of entries) {
+    prepared[month] = await preparePhotoForUpload(image.original);
+    months[month] = 'image/jpeg';
+  }
+
+  const photos = {};
+  if (entries.length) {
+    const upRes = await authApi('uploads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ months }),
+    }, token);
+    const { uploads } = await upRes.json();
+
+    await Promise.all(
+      entries.map(async ([month, image]) => {
+        const slot = uploads[month];
+        const s3Form = new FormData();
+        for (const [k, v] of Object.entries(slot.fields)) s3Form.append(k, v);
+        s3Form.append('file', prepared[month], `month${month}.jpg`);
+        const s3Res = await fetch(slot.url, { method: 'POST', body: s3Form });
+        if (!s3Res.ok) throw new Error(`Could not upload photo for ${MONTHS[Number(month) - 1]}.`);
+        photos[month] = { key: slot.key, fit: image.fit, panX: image.panX, panY: image.panY };
+      }),
+    );
+  }
+
+  const genRes = await authApi('generate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, year, formatId, holidays, margin, photos }),
+  }, token);
+  const { url, filename } = await genRes.json();
+  const pdfRes = await fetch(url);
+  if (!pdfRes.ok) throw new Error('Could not download the generated PDF.');
+  triggerPdfDownload(await pdfRes.blob(), filename ?? `calendar-${year}.pdf`);
+  const missing = 12 - entries.length;
+  toast(missing ? `PDF ready. ${missing} month${missing > 1 ? 's have' : ' has'} no photo yet.` : 'PDF ready.');
+}
+
 async function generate() {
   if (generating || pendingPhotos) return;
+  if (cloudConfig) {
+    const token = await getValidIdToken(cloudConfig);
+    if (!token) {
+      await startLogin(cloudConfig, cal.id);
+      return;
+    }
+    generating = true;
+    refreshGenerate();
+    try {
+      await generateCloud(token);
+    } catch (e) { toast(e.message, true); }
+    finally { generating = false; refreshGenerate(); }
+    return;
+  }
+
   const { name, year, formatId, holidays, margin, images } = cal;
   const form = new FormData();
   const photos = {};
@@ -464,9 +567,7 @@ async function generate() {
     const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
     const fallback = /(?:^|;)\s*filename=(?:"([^"]+)"|([^;]+))/i.exec(disposition);
     const filename = utf8 ? decodeURIComponent(utf8) : (fallback?.[1] ?? fallback?.[2]?.trim());
-    const a = h('a', { href: URL.createObjectURL(blob), download: filename ?? `calendar-${year}.pdf` });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    triggerPdfDownload(blob, filename ?? `calendar-${year}.pdf`);
     const missing = 12 - Object.keys(photos).length;
     toast(missing ? `PDF ready. ${missing} month${missing > 1 ? 's have' : ' has'} no photo yet.` : 'PDF ready.');
   } catch (e) { toast(e.message, true); }
@@ -486,13 +587,28 @@ async function route() {
   for (const d of [preview, $('#adjust')]) if (d.open) d.close();
   cal = null;
   releaseUnusedPhotoUrls();
-  $('#topbar-actions').replaceChildren();
+  renderTopbar();
   app.replaceChildren();
   const m = /^#\/c\/([0-9a-f-]{36})$/.exec(location.hash);
-  try { m ? await showEditor(m[1], version) : await showLibrary(version); } catch (e) { toast(e.message, true); }
+  try {
+    await (m ? showEditor(m[1], version) : showLibrary(version));
+    if (m && pendingGenerateId === m[1] && cal && cal.id === m[1]) {
+      pendingGenerateId = null;
+      await generate();
+    }
+  } catch (e) { toast(e.message, true); }
 }
 
 async function boot() {
+  cloudConfig = await loadCloudConfig();
+  let authError = null;
+  if (cloudConfig) {
+    apiBase = new URL(cloudConfig.apiUrl + '/', document.baseURI);
+    catalogKey = `calendar-builder:catalog:${apiBase.href}`;
+    const authResult = await handleAuthCallback(cloudConfig);
+    if (authResult.error) authError = authResult.error;
+    if (authResult.pendingGenerate) pendingGenerateId = authResult.pendingGenerate;
+  }
   try {
     catalog = await (await api('catalog')).json();
     try { localStorage.setItem(catalogKey, JSON.stringify(catalog)); } catch { /* storage may be restricted */ }
@@ -501,6 +617,7 @@ async function boot() {
     if (!catalog) { app.textContent = `Could not load the calendar formats: ${e.message}`; return; }
   }
   window.addEventListener('hashchange', route);
-  route();
+  await route();
+  if (authError) toast(authError, true);
 }
 boot();

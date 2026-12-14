@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const parent = path.resolve(import.meta.dirname, '..');
-const ROOT = fs.existsSync(path.join(parent, 'formats')) ? parent : path.dirname(parent);
+const here = import.meta.dirname ?? process.cwd();
+const parent = path.resolve(here, '..');
+const ROOT = fs.existsSync(path.join(here, 'formats'))
+  ? here
+  : fs.existsSync(path.join(parent, 'formats'))
+    ? parent
+    : path.dirname(parent);
 export const FORMATS_DIR = path.join(ROOT, 'formats');
 export const FONTS_DIR = path.join(ROOT, 'fonts');
 export const PUBLIC_DIR = path.join(ROOT, 'public');

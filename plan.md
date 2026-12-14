@@ -35,7 +35,7 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] Library: previous calendars, modify, delete (confirm), new
 - [x] Editor: name, year (stepper, field, slider), format, margins, holidays
 - [x] 12 picture slots: choose, drag and drop, replace, remove, thumbnails
-- [x] Generate at top and bottom, downloads the PDF
+- [x] GENERATE at top and bottom, downloads the PDF
 - [x] Autosave of every change
 
 ### Phase 5: Quality
@@ -63,17 +63,15 @@ Status legend: [x] done, [ ] to do. Keep this list current: it is how we know th
 - [x] Store drafts and a photo per month in IndexedDB. Support local import of existing drafts.
 - [x] Preview the complete calendar in the browser with a diagonal PREVIEW watermark on each month page.
 - [x] Send the settings, fit and pan, and optional photos in one request on Generate. Keep the API independently deployable.
-- [ ] Migrate the backend to AWS Lambda and choose a transport for full-size inputs and outputs.
+- [x] Migrate the backend to AWS Lambda and choose a transport for full-size inputs and outputs.
 
-### Follow-up 3: Threads-inspired frontend
-- [x] Apply the monochrome, system-font visual language from `DESIGN-threads.md` across the library and editor
-- [x] Replace cards and green accents with hairline-separated surfaces, black primary actions and blue text links
-- [x] Verify the library and editor at 375, 768, 1280 and 1920px widths
-
-### Follow-up 4: Airtable-inspired frontend
-- [x] Add Airtable design tokens and adapt them to the calendar library and editor
-- [x] Use dark-ink primary actions, blue links, editorial system typography, record cards and a coral empty state
-- [x] Verify the library and editor at 375, 768, 1280 and 1920px widths
+### Follow-up 3: pdf-lib renderer (no browser)
+- [x] `src/pdf/drawPdf.ts`: cover, picture, month and blank pages drawn with pdf-lib, reusing the shared layout, dates, holidays, locale and picture placement
+- [x] Static DM Sans files (Regular, SemiBold) so Modern can be embedded; `formats/modern.json` points at them
+- [x] Compared with the Chromium output page by page (`npm run compare`): same layout, cropping and text positions; differences are about 1 px (kerning, fractional column widths)
+- [x] Tests that need no browser (`test/pdf.test.ts`): page count and size, fits, PNG alpha, no margin, Spanish, long name, fallback fonts
+- [x] Lambda handlers (`uploads`, `generate`) call `drawPdf`; S3 transfer; SST config; Cognito sign-in; approval group
+- [ ] Owner to review printed output of the pdf-lib renderer next to the Chromium one
 
 ## Ideas for future development
 - Zoom beyond the page-fit sizes (free scale) and per-picture rotation
