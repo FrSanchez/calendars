@@ -26,6 +26,16 @@ export default $config({
       },
       assets: {
         purge: false,
+        fileOptions: [
+          {
+            files: '**',
+            cacheControl: 'max-age=0,no-cache,no-store,must-revalidate',
+          },
+          {
+            files: 'fonts/**',
+            cacheControl: 'max-age=31536000,public,immutable',
+          },
+        ],
       },
     });
 
